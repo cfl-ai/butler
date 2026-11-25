@@ -93,6 +93,50 @@ def test_unknown_wttr_code_is_labelled_not_guessed():
     assert "未知" in fact.weather_text
 
 
+def test_new_upstream_codes_146_149_are_mapped():
+    """2026-11-25 实测：wttr.in 新上游返回经典 WWO 表之外的 146/149。
+
+    成都当天实况码 149（Smoky haze）落进兜底文案，模型把「未知天气码」
+    转述成了「天气码异常（数据源未识别）」——本用例锁定两码的中文映射。
+    """
+    assert WTTR_CODE_TEXT[146] == "烟"
+    assert WTTR_CODE_TEXT[149] == "烟霾"
+
+
+def test_unknown_code_falls_back_to_source_weather_desc():
+    """表外码用源自带 weatherDesc 兜底：描述来自数据源，不是本地编造。"""
+    payload = _j1_payload()
+    row = payload["current_condition"][0]
+    row["weatherCode"] = "999"
+    row["weatherDesc"] = [{"value": "Hail"}]
+    fact = asyncio.run(_wttr(payload).current(latitude=30.25, longitude=120.17))
+    assert fact.weather_text == "Hail（源码 999）"
+
+
+def test_unknown_code_desc_blank_still_labelled():
+    """描述为空串时不透出空文案，仍落到「未知天气码」。"""
+    payload = _j1_payload()
+    row = payload["current_condition"][0]
+    row["weatherCode"] = "999"
+    row["weatherDesc"] = [{"value": "  "}]
+    fact = asyncio.run(_wttr(payload).current(latitude=30.25, longitude=120.17))
+    assert "未知天气码 999" in fact.weather_text
+
+
+def test_forecast_unknown_code_uses_desc_fallback():
+    """预报路径（正午时段）同样走源描述兜底。"""
+    payload = _j1_payload()
+    midday = next(h for h in payload["weather"][0]["hourly"]
+                  if str(h.get("time")) == "1200")
+    midday["weatherCode"] = "150"
+    midday["weatherDesc"] = [{"value": "Light sleet"}]
+    rows = asyncio.run(_wttr(payload).forecast(latitude=30.25,
+                                               longitude=120.17, days=1))
+    assert rows[0].weather_code == 150
+    assert rows[0].weather_text == "Light sleet（源码 150）"
+    assert "Light sleet（源码 150）" in rows[0].as_payload()["text"]
+
+
 def test_current_missing_fields_reports_which():
     payload = _j1_payload()
     del payload["current_condition"][0]["temp_C"]

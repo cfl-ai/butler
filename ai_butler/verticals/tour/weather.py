@@ -365,7 +365,33 @@ WTTR_CODE_TEXT: dict[int, str] = {
     200: "雷暴", 227: "吹雪", 230: "暴风雪",
     386: "零星雷阵雨", 389: "雷阵雨",
     392: "零星雷伴雪", 395: "雷伴大雪",
+    # --- wttr.in 新上游扩展码（2026-11-25 实测）---
+    # wttr.in 更换数据上游后开始返回经典 WWO 码表之外的码：本机当天 3 天
+    # 小时级码集合出现 {146, 149}，官方 weatherDesc 分别为 Smoke / Smoky
+    # haze。码表是**快照不是合同**——上游随时可能再冒新码，所以表外码
+    # 一律走 `_wttr_weather_text` 用源自带的 weatherDesc 兜底（描述来自
+    # 数据源本身，不是本地编造的映射）。
+    146: "烟", 149: "烟霾",
 }
+
+
+def _wttr_weather_text(code: int, row: Mapping[str, Any]) -> str:
+    """wttr 天气码 → 中文文案。
+
+    三级口径：① 表内码直接用审过的中文；② 表外码取**源自带**
+    `weatherDesc[0].value`（英文官方描述，原样透出并标注源码，
+    让上层模型/用户知道这不是本地翻译）；③ 连描述都没有才报
+    「未知天气码 N」——宁可透明，不编造映射。
+    """
+    known = WTTR_CODE_TEXT.get(code)
+    if known is not None:
+        return known
+    for entry in (row.get("weatherDesc") or ()):
+        if isinstance(entry, Mapping):
+            desc = str(entry.get("value") or "").strip()
+            if desc:
+                return f"{desc}（源码 {code}）"
+    return f"未知天气码 {code}"
 
 
 class WttrWeather:
@@ -421,7 +447,7 @@ class WttrWeather:
             latitude=latitude, longitude=longitude,
             temperature_c=round(temperature, 1),
             weather_code=code,
-            weather_text=WTTR_CODE_TEXT.get(code, f"未知天气码 {code}"),
+            weather_text=_wttr_weather_text(code, row),
             wind_kmh=round(float(row.get("windspeedKmph") or 0.0), 1),
             fetched_at=fetched_at,
             provider=self.name,
@@ -466,7 +492,7 @@ class WttrWeather:
             out.append(DailyForecast(
                 date=str(day.get("date") or ""),
                 weather_code=code,
-                weather_text=WTTR_CODE_TEXT.get(code, f"未知天气码 {code}"),
+                weather_text=_wttr_weather_text(code, midday),
                 temp_max_c=round(t_max, 1),
                 temp_min_c=round(t_min, 1),
                 precip_prob_max=max(probs) if probs else 0,
