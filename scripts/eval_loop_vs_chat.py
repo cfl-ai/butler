@@ -75,9 +75,18 @@ _VERDICTS = ("CORRECT", "PARTIAL", "WRONG")
 # 抢救通道（UNPARSED 的一次性复核，反幻觉三道闸）
 # 触发：仅当首次判定为 UNPARSED（无法确定语义）。
 # 流程：K 路打分并发 → 按分排序，<9 直接丢（不留存不占内存）→
-#       ≥9 且引用逐字校验通过的候选 → 单次最终确认判定 → 采纳或丢弃。
+#       ≥9 且引用逐字校验通过且候选结论一致 → 单次确认判定（须与候选同判）→ 采纳或丢弃。
 # 有界性：每个 UNPARSED 只做一轮抢救，绝不循环重试；全程审计计数落档，
 #         被丢弃的候选内容不写入 result.json。
+#
+# ---------- 阶段边界与链接（判定管线契约） ----------
+# S1 首判 judge()      输入=回答文本 → 输出=统一判定结构；LLM 只做判定，不做格式自由发挥
+# S2 解析 parse_judge_output  纯函数，永不调用 LLM；唯一失败信号 = UNPARSED
+# S3 抢救 rescue_verdict      仅 S2 的 UNPARSED 可触发（唯一入口）；单轮 K+1 调用封顶
+#    S3a K 路打分（并发，摘录依据）→ S3b 过滤排序（≥9+引用校验+候选一致）→ S3c 确认判定（须与候选同判）
+# S4 监督 supervision  只读各阶段审计字典，不回写上游；丢弃内容不留存
+# 链接契约：上游失败是下游的唯一触发条件；任何阶段不得跳过边界直连其它阶段；
+#           对外输出恒为封闭四值集 verdict（CORRECT/PARTIAL/WRONG/UNPARSED）。
 # ============================================================
 RESCUE_K = 3              # 并发打分路数
 RESCUE_ADOPT_SCORE = 9    # 10 分制采纳门槛
@@ -264,14 +273,24 @@ def _parse_rescue_output(text: str, answer: str) -> dict:
 def _rank_candidates(samples: list) -> tuple[list, list]:
     """排序与过滤。纯函数：返回 (按分降序的全样本, 入选候选)。
 
-    入选双门槛：score ≥ 9 且引用逐字校验通过且结论可解析；不达标统一直接丢。
+    入选三门槛：score ≥ 9、引用逐字校验通过、结论可解析；不达标统一直接丢。
+    一致性边界：入选候选的结论必须一致——引用校验防编造、防不了「依据真但
+    结论错」，这一层靠多路冗余互斥：候选结论互相矛盾即全部丢弃（宁可错杀，
+    绝不输出矛盾结论）。
     """
     ranked = sorted((s for s in samples if s["score"] is not None),
                     key=lambda s: -s["score"])
     candidates = [s for s in ranked
                   if s["score"] >= RESCUE_ADOPT_SCORE and s["quote_ok"]
                   and s["verdict"] in _VERDICTS]
+    if candidates and len({s["verdict"] for s in candidates}) > 1:
+        candidates = []  # 候选矛盾 → 全部丢弃，审计如实记录
     return ranked, candidates
+
+
+def _confirm_gate(conf_verdict: str, candidate_verdict: str) -> bool:
+    """采纳终门（纯函数）：确认判定必须存在、可解析、且与候选结论同判。"""
+    return conf_verdict in _VERDICTS and conf_verdict == candidate_verdict
 
 
 async def rescue_verdict(gateway, q: str, criteria: str, answer: str) -> dict:
@@ -291,7 +310,10 @@ async def rescue_verdict(gateway, q: str, criteria: str, answer: str) -> dict:
              "discarded": len(samples) - len(candidates),
              "adopted": False, "verdict": "UNPARSED", "final_raw": ""}
     if candidates:
-        # 采纳前的最终确认判定：复用标准裁判模板，单次、可解析才放行
+        top = candidates[0]
+        # 采纳前的最终确认判定：复用标准裁判模板，单次、有界。
+        # 终门（_confirm_gate）：确认结论必须与候选同判——确认只是复核，
+        # 无权改写候选结论；不一致说明前路有噪声，统一丢弃。
         res = await gateway.chat(
             user_id="eval_loop", provider="deepseek", model=_SETTINGS.deepseek_model,
             messages=[ChatMessage("user", JUDGE_TMPL.format(q=q, criteria=criteria,
@@ -299,8 +321,11 @@ async def rescue_verdict(gateway, q: str, criteria: str, answer: str) -> dict:
             max_tokens=160)
         conf = parse_judge_output(res.text)
         audit["final_raw"] = conf["raw"]
-        if conf["verdict"] in _VERDICTS:
+        audit["confirm_verdict"] = conf["verdict"]
+        if _confirm_gate(conf["verdict"], top["verdict"]):
             audit.update(adopted=True, verdict=conf["verdict"])
+        else:
+            audit["note"] = "确认判定与候选结论不一致（或不可解析）→ 丢弃"
     return {"adopted": audit["adopted"], "verdict": audit["verdict"], "audit": audit}
 
 

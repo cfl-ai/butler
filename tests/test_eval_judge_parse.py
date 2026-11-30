@@ -204,8 +204,24 @@ def test_parse_rescue_output_garbage():
 
 def test_rank_candidates_threshold_and_ranking():
     mk = lambda sc, ok=True, v="CORRECT": {"score": sc, "verdict": v, "quote_ok": ok}
-    ranked, cands = mod._rank_candidates([mk(7), mk(9, ok=False), mk(10), mk(8), mk(9, v="PARTIAL")])
+    ranked, cands = mod._rank_candidates([mk(7), mk(9, ok=False), mk(10), mk(8), mk(9)])
     assert [s["score"] for s in ranked] == [10, 9, 9, 8, 7]        # 排序稳定
     assert [s["score"] for s in cands] == [10, 9]                  # <9 与引用不合格全丢
     ranked, cands = mod._rank_candidates([mk(8), mk(6, ok=False)])
     assert cands == []                                             # 全不达标 → 空，统一直接丢
+
+
+def test_conflicting_candidates_all_discarded():
+    # 一致性边界：候选结论互相矛盾（依据都可能为真，但结论冲突）→ 全部丢弃
+    mk = lambda sc, v: {"score": sc, "verdict": v, "quote_ok": True}
+    ranked, cands = mod._rank_candidates([mk(10, "CORRECT"), mk(9, "WRONG")])
+    assert [s["score"] for s in ranked] == [10, 9]                 # 排序照常，供审计看
+    assert cands == []                                             # 矛盾 → 宁可错杀
+
+
+def test_confirm_gate_requires_same_verdict():
+    gate = mod._confirm_gate
+    assert gate("CORRECT", "CORRECT") is True          # 同判 → 放行
+    assert gate("PARTIAL", "CORRECT") is False         # 确认无权改写候选结论
+    assert gate("UNPARSED", "CORRECT") is False        # 确认不可解析 → 丢弃
+    assert gate("WRONG", "WRONG") is True
