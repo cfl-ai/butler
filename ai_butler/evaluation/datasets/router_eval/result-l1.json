@@ -1,0 +1,592 @@
+{
+  "stage": "l1",
+  "per_call_ms": 0.007,
+  "core": {
+    "n": 50,
+    "coverage": 86.0,
+    "precision": 95.3,
+    "missed": [
+      [
+        "发票是电子还是纸质的",
+        "fact_question"
+      ],
+      [
+        "明天天气怎么样",
+        "fact_question"
+      ],
+      [
+        "嗯那个东西",
+        "unknown"
+      ],
+      [
+        "就是那个",
+        "unknown"
+      ],
+      [
+        "帮我看看",
+        "unknown"
+      ],
+      [
+        "这个",
+        "unknown"
+      ],
+      [
+        "那个啥来着",
+        "unknown"
+      ]
+    ],
+    "wrong": [
+      [
+        "你们的营业时间是怎么安排的",
+        "fact_question",
+        "procedure",
+        "命中信号「操作步骤诉求」"
+      ],
+      [
+        "怎么退款；还有发票怎么开",
+        "multi_intent",
+        "procedure",
+        "命中信号「操作步骤诉求」"
+      ]
+    ]
+  },
+  "edge": {
+    "n": 12,
+    "coverage": 83.3,
+    "precision": 80.0,
+    "missed": [
+      [
+        "我想问一下关于退款的事情",
+        "procedure"
+      ],
+      [
+        "能帮我查下吗",
+        "unknown"
+      ]
+    ],
+    "wrong": [
+      [
+        "我的发票什么时候能开出来",
+        "procedure",
+        "fact_question",
+        "命中信号「事实要素」"
+      ],
+      [
+        "这个多少钱，怎么付款",
+        "multi_intent",
+        "procedure",
+        "命中信号「操作步骤诉求」"
+      ]
+    ]
+  },
+  "rows": [
+    {
+      "q": "订单号 20231015008 现在到哪了",
+      "truth": "identity_lookup",
+      "kind": "core",
+      "pred": "identity_lookup",
+      "reason": "命中信号「长数字编号」",
+      "hit": true
+    },
+    {
+      "q": "帮我查下工单 A-88213 的处理进度",
+      "truth": "identity_lookup",
+      "kind": "core",
+      "pred": "identity_lookup",
+      "reason": "命中信号「长数字编号」",
+      "hit": true
+    },
+    {
+      "q": "错误码 E1024 是什么意思",
+      "truth": "identity_lookup",
+      "kind": "core",
+      "pred": "identity_lookup",
+      "reason": "命中信号「标识类字段词」",
+      "hit": true
+    },
+    {
+      "q": "版本 3.2.1 修复了哪些问题",
+      "truth": "identity_lookup",
+      "kind": "core",
+      "pred": "identity_lookup",
+      "reason": "命中信号「版本号」",
+      "hit": true
+    },
+    {
+      "q": "顺丰单号 SF1234567890 签收了吗",
+      "truth": "identity_lookup",
+      "kind": "core",
+      "pred": "identity_lookup",
+      "reason": "命中信号「长数字编号」",
+      "hit": true
+    },
+    {
+      "q": "你们的营业时间是怎么安排的",
+      "truth": "fact_question",
+      "kind": "core",
+      "pred": "procedure",
+      "reason": "命中信号「操作步骤诉求」",
+      "hit": true
+    },
+    {
+      "q": "这个套餐包含多少流量",
+      "truth": "fact_question",
+      "kind": "core",
+      "pred": "fact_question",
+      "reason": "命中信号「事实要素」",
+      "hit": true
+    },
+    {
+      "q": "北京到上海高铁要多久",
+      "truth": "fact_question",
+      "kind": "core",
+      "pred": "fact_question",
+      "reason": "命中信号「事实要素」",
+      "hit": true
+    },
+    {
+      "q": "发票是电子还是纸质的",
+      "truth": "fact_question",
+      "kind": "core",
+      "pred": "unknown",
+      "reason": "无确定性信号，按语义查询处理",
+      "hit": false
+    },
+    {
+      "q": "明天天气怎么样",
+      "truth": "fact_question",
+      "kind": "core",
+      "pred": "unknown",
+      "reason": "无确定性信号，按语义查询处理",
+      "hit": false
+    },
+    {
+      "q": "未成年人能不能注册账号",
+      "truth": "policy_rule",
+      "kind": "core",
+      "pred": "policy_rule",
+      "reason": "命中信号「规则判定诉求」",
+      "hit": true
+    },
+    {
+      "q": "超过七天还能退货吗",
+      "truth": "policy_rule",
+      "kind": "core",
+      "pred": "policy_rule",
+      "reason": "命中信号「是非型规则问句」",
+      "hit": true
+    },
+    {
+      "q": "公司报销需要什么条件",
+      "truth": "policy_rule",
+      "kind": "core",
+      "pred": "policy_rule",
+      "reason": "命中信号「规则判定诉求」",
+      "hit": true
+    },
+    {
+      "q": "能不能同时用两张优惠券",
+      "truth": "policy_rule",
+      "kind": "core",
+      "pred": "policy_rule",
+      "reason": "命中信号「规则判定诉求」",
+      "hit": true
+    },
+    {
+      "q": "这个算不算违规操作",
+      "truth": "policy_rule",
+      "kind": "core",
+      "pred": "policy_rule",
+      "reason": "命中信号「规则判定诉求」",
+      "hit": true
+    },
+    {
+      "q": "怎么修改绑定的手机号",
+      "truth": "procedure",
+      "kind": "core",
+      "pred": "procedure",
+      "reason": "命中信号「操作步骤诉求」",
+      "hit": true
+    },
+    {
+      "q": "如何申请退款",
+      "truth": "procedure",
+      "kind": "core",
+      "pred": "procedure",
+      "reason": "命中信号「操作步骤诉求」",
+      "hit": true
+    },
+    {
+      "q": "发票在哪开",
+      "truth": "procedure",
+      "kind": "core",
+      "pred": "procedure",
+      "reason": "命中信号「操作步骤诉求」",
+      "hit": true
+    },
+    {
+      "q": "会员怎么取消自动续费",
+      "truth": "procedure",
+      "kind": "core",
+      "pred": "procedure",
+      "reason": "命中信号「操作步骤诉求」",
+      "hit": true
+    },
+    {
+      "q": "开户流程是什么样的",
+      "truth": "procedure",
+      "kind": "core",
+      "pred": "procedure",
+      "reason": "命中信号「操作步骤诉求」",
+      "hit": true
+    },
+    {
+      "q": "这两个套餐有什么区别",
+      "truth": "comparison",
+      "kind": "core",
+      "pred": "comparison",
+      "reason": "命中信号「比较诉求」",
+      "hit": true
+    },
+    {
+      "q": "会员版和企业版哪个更划算",
+      "truth": "comparison",
+      "kind": "core",
+      "pred": "comparison",
+      "reason": "命中信号「比较诉求」",
+      "hit": true
+    },
+    {
+      "q": "顺丰和京东物流哪个快",
+      "truth": "comparison",
+      "kind": "core",
+      "pred": "comparison",
+      "reason": "命中信号「比较诉求」",
+      "hit": true
+    },
+    {
+      "q": "5G 和 4G 的优缺点",
+      "truth": "comparison",
+      "kind": "core",
+      "pred": "comparison",
+      "reason": "命中信号「比较诉求」",
+      "hit": true
+    },
+    {
+      "q": "自己配还是买整机好",
+      "truth": "comparison",
+      "kind": "core",
+      "pred": "comparison",
+      "reason": "命中信号「比较诉求」",
+      "hit": true
+    },
+    {
+      "q": "帮我推荐一个适合学生的套餐",
+      "truth": "recommendation",
+      "kind": "core",
+      "pred": "recommendation",
+      "reason": "命中信号「推荐诉求」",
+      "hit": true
+    },
+    {
+      "q": "预算三千买什么手机好",
+      "truth": "recommendation",
+      "kind": "core",
+      "pred": "recommendation",
+      "reason": "命中信号「推荐诉求」",
+      "hit": true
+    },
+    {
+      "q": "给我个方案，怎么部署内网服务",
+      "truth": "recommendation",
+      "kind": "core",
+      "pred": "recommendation",
+      "reason": "命中信号「推荐诉求」",
+      "hit": true
+    },
+    {
+      "q": "有什么好的省钱办法",
+      "truth": "recommendation",
+      "kind": "core",
+      "pred": "recommendation",
+      "reason": "命中信号「推荐诉求」",
+      "hit": true
+    },
+    {
+      "q": "你建议我选哪个",
+      "truth": "recommendation",
+      "kind": "core",
+      "pred": "recommendation",
+      "reason": "命中信号「推荐诉求」",
+      "hit": true
+    },
+    {
+      "q": "我上次说的那个需求你还有吗",
+      "truth": "personal_recall",
+      "kind": "core",
+      "pred": "personal_recall",
+      "reason": "命中信号「回忆性指代」",
+      "hit": true
+    },
+    {
+      "q": "我之前问过的报销标准是什么",
+      "truth": "personal_recall",
+      "kind": "core",
+      "pred": "personal_recall",
+      "reason": "命中信号「回忆性指代」",
+      "hit": true
+    },
+    {
+      "q": "我刚才让你记的那件事",
+      "truth": "personal_recall",
+      "kind": "core",
+      "pred": "personal_recall",
+      "reason": "命中信号「回忆性指代」",
+      "hit": true
+    },
+    {
+      "q": "我那个订单后来怎么处理的",
+      "truth": "personal_recall",
+      "kind": "core",
+      "pred": "personal_recall",
+      "reason": "命中信号「回忆性指代」",
+      "hit": true
+    },
+    {
+      "q": "我说过要买什么来着",
+      "truth": "personal_recall",
+      "kind": "core",
+      "pred": "personal_recall",
+      "reason": "命中信号「回忆性指代」",
+      "hit": true
+    },
+    {
+      "q": "你好",
+      "truth": "small_talk",
+      "kind": "core",
+      "pred": "small_talk",
+      "reason": "命中寒暄词且无实体诉求",
+      "hit": true
+    },
+    {
+      "q": "在吗",
+      "truth": "small_talk",
+      "kind": "core",
+      "pred": "small_talk",
+      "reason": "命中寒暄词且无实体诉求",
+      "hit": true
+    },
+    {
+      "q": "谢谢啦",
+      "truth": "small_talk",
+      "kind": "core",
+      "pred": "small_talk",
+      "reason": "命中寒暄词且无实体诉求",
+      "hit": true
+    },
+    {
+      "q": "早上好呀",
+      "truth": "small_talk",
+      "kind": "core",
+      "pred": "small_talk",
+      "reason": "命中寒暄词且无实体诉求",
+      "hit": true
+    },
+    {
+      "q": "辛苦了",
+      "truth": "small_talk",
+      "kind": "core",
+      "pred": "small_talk",
+      "reason": "命中寒暄词且无实体诉求",
+      "hit": true
+    },
+    {
+      "q": "帮我查订单 20231015008，另外推荐一个便宜的套餐",
+      "truth": "multi_intent",
+      "kind": "core",
+      "pred": "multi_intent",
+      "reason": "同时命中并列连接词与两类不同诉求，按 multi_intent_auto_resolve=False 反问",
+      "hit": true
+    },
+    {
+      "q": "怎么退款；还有发票怎么开",
+      "truth": "multi_intent",
+      "kind": "core",
+      "pred": "procedure",
+      "reason": "命中信号「操作步骤诉求」",
+      "hit": true
+    },
+    {
+      "q": "会员多少钱？顺便问下能不能开发票",
+      "truth": "multi_intent",
+      "kind": "core",
+      "pred": "multi_intent",
+      "reason": "同时命中并列连接词与两类不同诉求，按 multi_intent_auto_resolve=False 反问",
+      "hit": true
+    },
+    {
+      "q": "我想改地址，以及查一下物流",
+      "truth": "multi_intent",
+      "kind": "core",
+      "pred": "multi_intent",
+      "reason": "同时命中并列连接词与两类不同诉求，按 multi_intent_auto_resolve=False 反问",
+      "hit": true
+    },
+    {
+      "q": "退货流程是什么，另外运费谁出",
+      "truth": "multi_intent",
+      "kind": "core",
+      "pred": "multi_intent",
+      "reason": "同时命中并列连接词与两类不同诉求，按 multi_intent_auto_resolve=False 反问",
+      "hit": true
+    },
+    {
+      "q": "嗯那个东西",
+      "truth": "unknown",
+      "kind": "core",
+      "pred": "unknown",
+      "reason": "无确定性信号，按语义查询处理",
+      "hit": false
+    },
+    {
+      "q": "就是那个",
+      "truth": "unknown",
+      "kind": "core",
+      "pred": "unknown",
+      "reason": "无确定性信号，按语义查询处理",
+      "hit": false
+    },
+    {
+      "q": "帮我看看",
+      "truth": "unknown",
+      "kind": "core",
+      "pred": "unknown",
+      "reason": "无确定性信号，按语义查询处理",
+      "hit": false
+    },
+    {
+      "q": "这个",
+      "truth": "unknown",
+      "kind": "core",
+      "pred": "unknown",
+      "reason": "无确定性信号，按语义查询处理",
+      "hit": false
+    },
+    {
+      "q": "那个啥来着",
+      "truth": "unknown",
+      "kind": "core",
+      "pred": "unknown",
+      "reason": "无确定性信号，按语义查询处理",
+      "hit": false
+    },
+    {
+      "q": "为什么我的订单还没到",
+      "truth": "fact_question",
+      "kind": "edge",
+      "why": "L1 表序首条命中「我的」→ 判 personal_recall，实为问事实",
+      "pred": "fact_question",
+      "reason": "命中信号「事实要素」",
+      "hit": true
+    },
+    {
+      "q": "我的发票什么时候能开出来",
+      "truth": "procedure",
+      "kind": "edge",
+      "why": "同上，「我的」抢占，实为问开票时机/做法",
+      "pred": "fact_question",
+      "reason": "命中信号「事实要素」",
+      "hit": true
+    },
+    {
+      "q": "怎么样才能申请退款",
+      "truth": "procedure",
+      "kind": "edge",
+      "why": "`怎么(?!样|了)` 把「怎么样」排除，且「申请」不在信号表 → 漏成 UNKNOWN",
+      "pred": "procedure",
+      "reason": "命中信号「操作步骤诉求」",
+      "hit": true
+    },
+    {
+      "q": "订单 2024101200001 能改收货地址吗",
+      "truth": "policy_rule",
+      "kind": "edge",
+      "why": "「能…吗」是规则判定，但长数字先命中 → 判 identity_lookup",
+      "pred": "policy_rule",
+      "reason": "命中信号「是非型规则问句」",
+      "hit": true
+    },
+    {
+      "q": "这个多少钱，怎么付款",
+      "truth": "multi_intent",
+      "kind": "edge",
+      "why": "逗号不在 _MULTI_INTENT 的分句符里 → 两个诉求被压成单类",
+      "pred": "procedure",
+      "reason": "命中信号「操作步骤诉求」",
+      "hit": true
+    },
+    {
+      "q": "帮我推荐一下，然后怎么下单",
+      "truth": "multi_intent",
+      "kind": "edge",
+      "why": "「然后」不在并列连接词表 → 漏判 multi_intent",
+      "pred": "multi_intent",
+      "reason": "同时命中并列连接词与两类不同诉求，按 multi_intent_auto_resolve=False 反问",
+      "hit": true
+    },
+    {
+      "q": "有没有便宜点的",
+      "truth": "recommendation",
+      "kind": "edge",
+      "why": "无任何信号词 → 落 UNKNOWN（语义上明显是推荐）",
+      "pred": "recommendation",
+      "reason": "命中信号「推荐诉求」",
+      "hit": true
+    },
+    {
+      "q": "我想问一下关于退款的事情",
+      "truth": "procedure",
+      "kind": "edge",
+      "why": "「退款」不在信号表 → 落 UNKNOWN",
+      "pred": "unknown",
+      "reason": "无确定性信号，按语义查询处理",
+      "hit": false
+    },
+    {
+      "q": "能帮我查下吗",
+      "truth": "unknown",
+      "kind": "edge",
+      "why": "无编号无实体，应澄清而非猜测；理想是 clarify 不是硬分类",
+      "pred": "unknown",
+      "reason": "无确定性信号，按语义查询处理",
+      "hit": false
+    },
+    {
+      "q": "怎么取消",
+      "truth": "procedure",
+      "kind": "edge",
+      "why": "信息不足，规范上应反问取消什么；L1 会直接判 procedure",
+      "pred": "procedure",
+      "reason": "命中信号「操作步骤诉求」",
+      "hit": true
+    },
+    {
+      "q": "那个 5 块钱的券还能用吗",
+      "truth": "policy_rule",
+      "kind": "edge",
+      "why": "「能…吗」+ 金额数字，信号可能被 identity 的版本号/数字抢走",
+      "pred": "policy_rule",
+      "reason": "命中信号「是非型规则问句」",
+      "hit": true
+    },
+    {
+      "q": "上次那个方案你觉得行吗",
+      "truth": "personal_recall",
+      "kind": "edge",
+      "why": "「上次那个」是私有回忆的典型说法，但需 L2 才能确认指代对象",
+      "pred": "personal_recall",
+      "reason": "命中信号「回忆性指代」",
+      "hit": true
+    }
+  ]
+}

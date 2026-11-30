@@ -1,0 +1,155 @@
+[
+  {
+    "label": "现状：仅正则分类（线上行为）",
+    "accuracy": 88.7,
+    "core_accuracy": 92.0,
+    "edge_accuracy": 75.0,
+    "l2_calls": 0,
+    "l2_call_rate": 0.0,
+    "by_action": {
+      "L1+UNKNOWN": "55/62"
+    },
+    "multi_intent_ok": 5,
+    "multi_intent_n": 7,
+    "p50_ms": 0.007,
+    "p90_ms": 0.0
+  },
+  {
+    "label": "C：仅 L2 单层",
+    "accuracy": 46.8,
+    "core_accuracy": 50.0,
+    "edge_accuracy": 33.3,
+    "l2_calls": 62,
+    "l2_call_rate": 100.0,
+    "by_action": {
+      "L2": "27/49",
+      "L2-clarify": "2/10",
+      "fallback": "0/3"
+    },
+    "multi_intent_ok": 2,
+    "multi_intent_n": 7,
+    "p50_ms": 1050.007,
+    "p90_ms": 1050.0
+  },
+  {
+    "label": "A：L1 + L2",
+    "accuracy": 79.0,
+    "core_accuracy": 82.0,
+    "edge_accuracy": 66.7,
+    "l2_calls": 9,
+    "l2_call_rate": 14.5,
+    "by_action": {
+      "L1": "49/53",
+      "L2": "0/3",
+      "L2-clarify": "0/6"
+    },
+    "multi_intent_ok": 5,
+    "multi_intent_n": 7,
+    "p50_ms": 0.007,
+    "p90_ms": 1050.0
+  },
+  {
+    "label": "A-禁澄清：L1 + L2(不反问)",
+    "accuracy": 88.7,
+    "core_accuracy": 92.0,
+    "edge_accuracy": 75.0,
+    "l2_calls": 9,
+    "l2_call_rate": 14.5,
+    "by_action": {
+      "L1": "49/53",
+      "L2": "0/3",
+      "fallback": "6/6"
+    },
+    "multi_intent_ok": 5,
+    "multi_intent_n": 7,
+    "p50_ms": 0.007,
+    "p90_ms": 1050.0
+  },
+  {
+    "label": "A+D：L1 + L2(修截断)",
+    "accuracy": 79.0,
+    "core_accuracy": 82.0,
+    "edge_accuracy": 66.7,
+    "l2_calls": 9,
+    "l2_call_rate": 14.5,
+    "by_action": {
+      "L1": "49/53",
+      "L2": "0/3",
+      "L2-clarify": "0/6"
+    },
+    "multi_intent_ok": 5,
+    "multi_intent_n": 7,
+    "p50_ms": 0.007,
+    "p90_ms": 1050.0
+  },
+  {
+    "label": "A+B @0.62：L1 + L3 + L2",
+    "accuracy": 91.9,
+    "core_accuracy": 94.0,
+    "edge_accuracy": 83.3,
+    "l2_calls": 1,
+    "l2_call_rate": 1.6,
+    "by_action": {
+      "L1": "49/53",
+      "L2": "0/1",
+      "L3": "8/8"
+    },
+    "multi_intent_ok": 5,
+    "multi_intent_n": 7,
+    "p50_ms": 0.007,
+    "p90_ms": 6.5
+  },
+  {
+    "label": "A+B @0.85：L1 + L3 + L2",
+    "accuracy": 85.5,
+    "core_accuracy": 90.0,
+    "edge_accuracy": 66.7,
+    "l2_calls": 5,
+    "l2_call_rate": 8.1,
+    "by_action": {
+      "L1": "49/53",
+      "L2": "0/2",
+      "L2-clarify": "0/3",
+      "L3": "4/4"
+    },
+    "multi_intent_ok": 5,
+    "multi_intent_n": 7,
+    "p50_ms": 0.007,
+    "p90_ms": 6.5
+  },
+  {
+    "label": "A+B+D @0.85：L1 + L3 + L2(修截断)",
+    "accuracy": 85.5,
+    "core_accuracy": 90.0,
+    "edge_accuracy": 66.7,
+    "l2_calls": 5,
+    "l2_call_rate": 8.1,
+    "by_action": {
+      "L1": "49/53",
+      "L2": "0/2",
+      "L2-clarify": "0/3",
+      "L3": "4/4"
+    },
+    "multi_intent_ok": 5,
+    "multi_intent_n": 7,
+    "p50_ms": 0.007,
+    "p90_ms": 6.5
+  },
+  {
+    "label": "A+B+D @0.62 禁澄清（最乐观）",
+    "accuracy": 91.9,
+    "core_accuracy": 94.0,
+    "edge_accuracy": 83.3,
+    "l2_calls": 1,
+    "l2_call_rate": 1.6,
+    "by_action": {
+      "L1": "49/53",
+      "L2": "0/1",
+      "L3": "8/8"
+    },
+    "multi_intent_ok": 5,
+    "multi_intent_n": 7,
+    "p50_ms": 0.007,
+    "p90_ms": 6.5
+  }
+]

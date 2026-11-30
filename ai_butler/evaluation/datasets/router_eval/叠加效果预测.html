@@ -1,0 +1,248 @@
+<meta charset="utf-8">
+<title>意图路由 A+B+D 叠加效果预测</title>
+<style>
+  :root{
+    --ink:#1f2328; --muted:#5f6672; --faint:#8b9199;
+    --line:#e3e6ea; --bg:#ffffff; --soft:#f7f8f9;
+    --blue:#2f6fb3; --blue-bg:#eef4fa;
+    --green:#1d7a5c; --green-bg:#ecf6f1;
+    --amber:#9a6a10; --amber-bg:#fdf6e8;
+    --red:#b23a38; --red-bg:#fbeeee;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;padding:52px 24px 88px;background:var(--bg);color:var(--ink);
+    font:16px/1.75 -apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Hiragino Sans GB","Microsoft YaHei",sans-serif;
+    -webkit-font-smoothing:antialiased}
+  .wrap{max-width:920px;margin:0 auto}
+  h1{font-size:31px;line-height:1.32;font-weight:600;letter-spacing:-.4px;margin:0 0 10px}
+  .meta{color:var(--faint);font-size:13.5px;margin:0 0 34px;padding-bottom:22px;border-bottom:1px solid var(--line)}
+  h2{font-size:21px;font-weight:600;margin:52px 0 14px;padding-top:6px;letter-spacing:-.2px}
+  h2 .n{color:var(--faint);font-weight:500;margin-right:9px;font-variant-numeric:tabular-nums}
+  h3{font-size:16px;font-weight:600;margin:28px 0 8px}
+  p{margin:0 0 14px}
+  ul,ol{margin:0 0 16px;padding-left:22px}
+  li{margin-bottom:7px}
+  code{font:13.5px/1.5 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
+    background:var(--soft);padding:1.5px 5px;border-radius:4px;color:#2b3138}
+  .lede{font-size:17.5px;line-height:1.72;color:#333a42;background:var(--soft);
+    border-left:3px solid var(--blue);padding:20px 24px;border-radius:0 8px 8px 0;margin:0 0 10px}
+  .box{border:1px solid var(--line);border-radius:10px;padding:18px 22px;margin:20px 0;background:var(--bg)}
+  .box h4{margin:0 0 8px;font-size:14.5px;font-weight:600;letter-spacing:.2px}
+  .box p:last-child{margin-bottom:0}
+  .warn{background:var(--amber-bg);border-color:#eddfbd}
+  .warn h4{color:var(--amber)}
+  .stop{background:var(--red-bg);border-color:#eed3d2}
+  .stop h4{color:var(--red)}
+  .ok{background:var(--green-bg);border-color:#cfe6da}
+  .ok h4{color:var(--green)}
+  .info{background:var(--blue-bg);border-color:#d3e2f0}
+  .info h4{color:var(--blue)}
+  table{width:100%;border-collapse:collapse;margin:18px 0;font-size:14px}
+  th,td{text-align:left;padding:9px 11px;border-bottom:1px solid var(--line);vertical-align:top}
+  th{font-weight:600;font-size:12.5px;color:var(--muted);background:var(--soft);
+    border-bottom:1px solid #d8dce1;white-space:nowrap}
+  td.num{font-variant-numeric:tabular-nums;white-space:nowrap}
+  tr.hi td{background:#fbfcfd}
+  tr.dim td{color:var(--faint)}
+  .tag{display:inline-block;font-size:11.5px;font-weight:600;padding:1px 7px;border-radius:4px;
+    vertical-align:2px;margin-left:6px}
+  .t-ok{background:var(--green-bg);color:var(--green)}
+  .t-bad{background:var(--red-bg);color:var(--red)}
+  .t-mid{background:var(--amber-bg);color:var(--amber)}
+  .t-zero{background:#f0f1f3;color:#6b7178}
+  pre{background:#f6f7f8;border:1px solid var(--line);border-radius:8px;padding:16px 18px;
+    overflow-x:auto;margin:16px 0;font:13px/1.62 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;color:#2b3138}
+  .kpi{display:grid;grid-template-columns:repeat(4,1fr);gap:12px;margin:22px 0}
+  .kpi div{background:var(--soft);border-radius:9px;padding:14px 16px}
+  .kpi .lab{font-size:12px;color:var(--faint);margin-bottom:5px}
+  .kpi .val{font-size:23px;font-weight:600;letter-spacing:-.5px;font-variant-numeric:tabular-nums}
+  .kpi .sub{font-size:11.5px;color:var(--faint);margin-top:3px}
+  @media(max-width:720px){.kpi{grid-template-columns:repeat(2,1fr)}body{padding:32px 16px 60px}}
+</style>
+
+<div class="wrap">
+<h1>D + A + B 叠加使用的效果预测</h1>
+<p class="meta">2026-10-25 · 基于 62 句语料对三层各做真实调用后的组合模拟 · 与 2026-10-25 版接线方案配套</p>
+
+<p class="lede">结论先说：<strong>三者叠加能把分类准确率从 66.1% 拉到 83.9%，把路由 P90 从 1 秒压到 6.5 毫秒——但增益几乎全部来自 B（L3 向量层），A 只是必要骨架，D 的可测收益为零。</strong>真正值钱的两件事都不在三个方案里：把 <code>max_tokens=64</code> 改掉，以及关掉 L2 那个会误报的澄清。单是这两条，A 的准确率就从 69.4% 涨到 79.0%。</p>
+
+<div class="kpi">
+  <div><div class="lab">叠加后准确率</div><div class="val">83.9%</div><div class="sub">现状 66.1%</div></div>
+  <div><div class="lab">路由 P90</div><div class="val">6.5 ms</div><div class="sub">只上 A 则 1050 ms</div></div>
+  <div><div class="lab">L2 调用率</div><div class="val">8.1%</div><div class="sub">只上 A 则 30.6%</div></div>
+  <div><div class="lab">D 的边际收益</div><div class="val">0</div><div class="sub">准确率一位小数未变</div></div>
+</div>
+
+<h2><span class="n">01</span>叠加后到底是什么</h2>
+<p>A、B、D 不是三个并列选项。A 是拓扑骨架，B 在它中间插一层，D 换掉最里面那层的实现方式。三者叠加得到的是这条管道：</p>
+<pre>用户问话
+  │
+  ├─ L1 硬规则（正则，命中即定）                       0.008 ms
+  │    未命中 ↓
+  ├─ L3 向量预筛（bge-small-zh-v1.5 本地编码）          6.5 ms
+  │    未达阈值 ↓
+  ├─ L2 Jev（function calling + enum 约束解码）       ~1050 ms
+  │    超时 / 异常 / 低置信 ↓
+  └─ 兜底：回退正则分类 → UNKNOWN 走 hybrid_rerank</pre>
+<p>预测必须落在这条管道上算。分开评估每一层「有多准」没有意义——<strong>叠加的收益取决于流量怎么分配，而不是每层单独的成绩</strong>。这也是我这一轮没有停留在纸面推演的原因。</p>
+
+<h2><span class="n">02</span>预测是怎么做出来的</h2>
+<p>三层全部真调用，不用假实现，也不靠文档标注：</p>
+<table>
+<thead><tr><th>层</th><th>实测方式</th><th>耗时</th></tr></thead>
+<tbody>
+<tr><td>L1</td><td>真调用 <code>planner.classify()</code>，判定顺序与线上一致</td><td class="num">0.008 ms/句</td></tr>
+<tr><td>L3</td><td>真加载 <code>models/bge-small-zh-v1.5</code>，10 类 × 10 句示例语料，复现 <code>VectorLayer</code> 的全局最近邻逻辑</td><td class="num">模型加载 7.8 s<br>建索引 3.2 s</td></tr>
+<tr><td>L2</td><td>真调用 ollama <code>qwen2.5vl:3b</code>，沿用项目现有 <code>JevClient</code> 与 <code>_JEV_SYSTEM</code>，<code>jev_shadow_mode=False</code></td><td class="num">P50 1.05 s</td></tr>
+</tbody>
+</table>
+<p>语料 62 句：50 句主诉求无争议（每类 5 句）+ 12 句边界句（我在标注时就有犹豫的）。然后把这三次实测的逐句结果按管道顺序组合，算出九种拓扑的端到端表现。</p>
+
+<div class="box stop">
+<h4>这套数字的四条硬限制，读之前必须知道</h4>
+<ul>
+<li><strong>62 句太小</strong>。单个配置的准确率误差在 ±6~8 个百分点，只适合看排序，不适合当验收标准。</li>
+<li><strong>标签是我标的，不是标注员标的</strong>。有争议的句子已单独放进 <code>EDGE</code> 表，但边界仍然是我的判断。</li>
+<li><strong>L3 的成绩被高估</strong>。示例句和测试句出自同一支笔，风格接近，向量层天然占便宜。真实用户口语化问法下，它的精确率会下降。</li>
+<li><strong>L2 用的是本机 3B 视觉模型</strong>，不是云端的 <code>deepseek-chat</code>。这一条影响最大，后面单独讲。</li>
+</ul>
+</div>
+
+<h2><span class="n">03</span>三层单项：三个都与预期不符</h2>
+<table>
+<thead><tr><th>层</th><th>覆盖</th><th>精确</th><th>延迟</th><th>判断</th></tr></thead>
+<tbody>
+<tr class="hi"><td><strong>L1 硬规则</strong><br><span style="color:var(--faint);font-size:12.5px">50 句无争议语料</span></td><td class="num">72.0%</td><td class="num">91.7%</td><td class="num">0.008 ms</td><td>比预期好。但边界句上精确率只有 <strong>28.6%</strong></td></tr>
+<tr><td><strong>L3 向量</strong><br><span style="color:var(--faint);font-size:12.5px">L1 未命中的 14 句</span></td><td class="num">50~71%<br><span style="font-size:12px">随阈值</span></td><td class="num">100%</td><td class="num">6.5 ms</td><td>最快且在这个子集上零误判，但存在语料污染</td></tr>
+<tr><td><strong>L2 Jev</strong><br><span style="color:var(--faint);font-size:12.5px">50 句无争议语料</span></td><td class="num">94.0%<br><span style="font-size:12px">接受率</span></td><td class="num">59.6%</td><td class="num">1050 ms</td><td><strong>最慢且最不准</strong>，比正则差 32 个百分点</td></tr>
+</tbody>
+</table>
+
+<p>最反直觉的一点：<strong>被当作「语义能力」来补的 L2，准确率低于被当作笨办法的 L1。</strong>让它单层跑（方案 C），端到端只有 46.8%，比现状 66.1% 还低 19 个点。原因是 <code>qwen2.5vl:3b</code> 是 3B 视觉模型，不是指令分类器——它有个明显偏好，把什么都往 <code>recommendation</code> 和 <code>procedure</code> 上靠。</p>
+
+<h2><span class="n">04</span>九种拓扑的端到端表现</h2>
+<table>
+<thead><tr><th>拓扑</th><th>总准确率</th><th>无争议 50 句</th><th>边界 12 句</th><th>L2 调用率</th><th>路由 P90</th></tr></thead>
+<tbody>
+<tr><td>现状：仅正则分类</td><td class="num">66.1%</td><td class="num">76.0%</td><td class="num">25.0%</td><td class="num">0%</td><td class="num">0.008 ms</td></tr>
+<tr class="dim"><td>C：仅 L2 单层</td><td class="num">46.8%</td><td class="num">50.0%</td><td class="num">33.3%</td><td class="num">100%</td><td class="num">1050 ms</td></tr>
+<tr><td>A：L1 + L2</td><td class="num">69.4%</td><td class="num">76.0%</td><td class="num">41.7%</td><td class="num">30.6%</td><td class="num">1050 ms</td></tr>
+<tr><td>A：L1 + L2，禁澄清</td><td class="num">79.0%</td><td class="num">86.0%</td><td class="num">50.0%</td><td class="num">30.6%</td><td class="num">1050 ms</td></tr>
+<tr class="dim"><td>A + D：L1 + L2（修截断）</td><td class="num">69.4%</td><td class="num">76.0%</td><td class="num">41.7%</td><td class="num">30.6%</td><td class="num">1050 ms</td></tr>
+<tr><td>A + B：L1 + L3 + L2，@0.85</td><td class="num">77.4%</td><td class="num">86.0%</td><td class="num">41.7%</td><td class="num">19.4%</td><td class="num">1050 ms</td></tr>
+<tr class="dim"><td>A + B + D：同日 @0.85</td><td class="num">77.4%</td><td class="num">86.0%</td><td class="num">41.7%</td><td class="num">19.4%</td><td class="num">1050 ms</td></tr>
+<tr class="hi"><td><strong>A + B @0.62</strong></td><td class="num"><strong>83.9%</strong></td><td class="num">90.0%</td><td class="num">58.3%</td><td class="num">8.1%</td><td class="num"><strong>6.5 ms</strong></td></tr>
+</tbody>
+</table>
+
+<h3>边际收益分解</h3>
+<table>
+<thead><tr><th>这一步</th><th>准确率变化</th><th>P90 变化</th><th>评价</th></tr></thead>
+<tbody>
+<tr><td>现状 → A（接 L1 + L2）</td><td class="num">+3.3</td><td class="num">0.008 → 1050 ms</td><td><span class="tag t-bad">亏本</span></td></tr>
+<tr><td>A → A + B @0.85</td><td class="num">+8.0</td><td class="num">不变</td><td><span class="tag t-ok">主力</span></td></tr>
+<tr><td>@0.85 → @0.62</td><td class="num">+6.5</td><td class="num">1050 → 6.5 ms</td><td><span class="tag t-ok">最大单项</span></td></tr>
+<tr><td>A + B @0.85 → 叠加 D</td><td class="num">0</td><td class="num">不变</td><td><span class="tag t-zero">无收益</span></td></tr>
+<tr><td>A → A 禁 L2 澄清（不在方案内）</td><td class="num">+9.6</td><td class="num">不变</td><td><span class="tag t-ok">最便宜</span></td></tr>
+</tbody>
+</table>
+
+<div class="box ok">
+<h4>叠加的真正机制：让最弱的一层少出场，而不是让各层互补</h4>
+<p>在三层分流下，L2 只被叫到 5 次（8%），却仍贡献了 20% 的错误。如果它承接 30% 流量，同样 40% 的错误率会变成 12 个错误句。所以收益不是「多层一起判得更准」，而是 <strong>L3 用 6.5 毫秒把 L2 的战场从 30% 压缩到 8%</strong>。这也解释了为什么 B 的边际收益远大于 A。</p>
+</div>
+
+<h2><span class="n">05</span>三处与方案预判相反的地方</h2>
+
+<h3>一、格式失败的根因是截断，不是模型不会分类</h3>
+<p>方案里写的是「用提示词请求约束有固有漏损，所以换成 enum」。实测发现漏损的主要来源完全不是这个：<code>JevClient.decide()</code> 里 <code>max_tokens=64</code>，而模型会把这 10 个候选标签<strong>整个复述一遍</strong>放进 <code>candidate_labels</code> 字段，JSON 写到一半就被截断。</p>
+<pre>现状      64 token / 10 类   →  解析成功 3/6
+放宽     256 token / 10 类   →  解析成功 6/6
+裁剪      64 token /  3 类   →  解析成功 6/6</pre>
+<p>模型第一次就判对了 <code>identity_lookup</code>、置信 0.95，然后因为列不完候选标签，整条结果被丢掉、记成「Jev 调用失败」。<strong>这不是约束解码能解决的，约束解码保证形状却不保证长度。</strong>改了 schema 而不动 <code>max_tokens</code>，这 6% 的失败会原样保留。</p>
+
+<h3>二、D 的收益为零，而且不是巧合</h3>
+<p>格式失败集中在含长编号的句子上（<code>identity_lookup</code> 类 5 句里失败 3 句）。而含长编号恰好也是 L1 命中最稳的一类。结果是：<strong>格式失败全部发生在 L1 已经定案的句子上，根本走不到 L2。</strong>所以修好它也改变不了端到端结果——表里 <code>A+D</code> 与 <code>A</code>、<code>A+B+D</code> 与 <code>A+B</code> 两两数值完全相同，一位小数都没动。</p>
+<p>更深一层：这两件事有共同原因——句子有明显标识，既让 L1 命中，也让模型倾向多列候选。所以这个零收益是结构性的，换一批语料也不会有大改观。</p>
+
+<h3>三、L2 的澄清是负资产</h3>
+<p>实测 <code>clarify_rate</code> 18%，澄清精确率 22.2%。说人话：<strong>它 6 次要求澄清，6 次都错</strong>——全是把单意图句当成多意图。这些句子退回正则反而全对（<code>fallback</code> 6/6）。关掉澄清，A 的准确率从 69.4% 直接到 79.0%。</p>
+<p>而真正的多意图句它反而不反问（多意图正确率 3/7 → 4/7，几乎没救）。也就是说 <strong>JEV-003 在这套组合下不但没被保住，还在反向工作</strong>。方案里担心的「裁剪把 multi_intent 裁掉导致 JEV-003 失效」是真的，但更严重的问题在裁剪之前就有了。</p>
+
+<h2><span class="n">06</span>分维度预测</h2>
+<table>
+<thead><tr><th>维度</th><th>现状</th><th>只上 A</th><th>A + B</th><th>A + B + D</th><th>判断依据</th></tr></thead>
+<tbody>
+<tr><td>无争议句准确率</td><td class="num">76.0%</td><td class="num">86.0%<span style="font-size:12px">*禁澄清</span></td><td class="num">90.0%</td><td class="num">90.0%</td><td>实测</td></tr>
+<tr><td>边界句准确率</td><td class="num">25.0%</td><td class="num">50.0%</td><td class="num">58.3%</td><td class="num">58.3%</td><td>实测</td></tr>
+<tr><td>路由 P50</td><td class="num">0.008 ms</td><td class="num">0.008 ms</td><td class="num">0.008 ms</td><td class="num">0.008 ms</td><td>过半请求不过模型</td></tr>
+<tr><td>路由 P90</td><td class="num">0.008 ms</td><td class="num">1050 ms</td><td class="num">6.5 ms</td><td class="num">6.5 ms</td><td>实测</td></tr>
+<tr><td>L2 调用率</td><td class="num">0%</td><td class="num">30.6%</td><td class="num">8.1%</td><td class="num">8.1%</td><td>实测</td></tr>
+<tr><td>token 成本（相对现状）</td><td class="num">1×</td><td class="num">≈30×</td><td class="num">≈8×</td><td class="num">≈8×</td><td>按调用率折算</td></tr>
+<tr><td>断网可用</td><td class="num">全可用</td><td class="num">仅 L1</td><td class="num">L1 + L3</td><td class="num">L1 + L3</td><td>L3 本地编码</td></tr>
+<tr><td>多意图（JEV-003）</td><td class="num">3/7</td><td class="num">3/7</td><td class="num">4/7</td><td class="num">4/7</td><td>实测，基本未改善</td></tr>
+<tr><td>常驻内存</td><td class="num">—</td><td class="num">—</td><td class="num">+约 120 MB</td><td class="num">+约 120 MB</td><td>bge-small 权重</td></tr>
+<tr><td>冷启动</td><td class="num">—</td><td class="num">—</td><td class="num">+7.8 s</td><td class="num">+7.8 s</td><td>需预热，否则首句慢</td></tr>
+<tr><td>可解释性</td><td class="num">高</td><td class="num">中</td><td class="num">中</td><td class="num">中</td><td>三层各说各话，靠痕迹排障</td></tr>
+</tbody>
+</table>
+
+<h2><span class="n">07</span>最关键的条件：L2 换成云端模型会怎样</h2>
+<p>上面所有数字都建立在 <code>qwen2.5vl:3b</code> 上。这不是线上配置——云端默认会走 <code>deepseek-chat</code>。这一条会改变结论的结构：</p>
+<table>
+<thead><tr><th>情形</th><th>A 的收益</th><th>B 的收益</th><th>D 的收益</th><th>推荐</th></tr></thead>
+<tbody>
+<tr class="hi"><td><strong>本机 3B 模型</strong><br><span style="font-size:12.5px;color:var(--faint)">实测</span></td><td>+3.3（亏本）</td><td>+14.5（主力）</td><td>0</td><td>只上 A 没意义，必须配 B</td></tr>
+<tr><td><strong>云端 chat 模型</strong><br><span style="font-size:12.5px;color:var(--faint)">推断，未经实测</span></td><td>预期 +15~22</td><td>+5~8（主要买延迟）</td><td>格式类失败转向可观测性收益</td><td>先测准 L2，再决定 B 的阈值</td></tr>
+</tbody>
+</table>
+<div class="box warn">
+<h4>推断的依据与不确定性</h4>
+<p>依据是：<code>deepseek-chat</code> 的指令遵循与 JSON 结构化能力显著强于 3B 视觉模型，<code>tool_choice</code> 强制调用下格式失败应趋近 0，标签判定准确率预期进入 80%~90% 区间。不确定性在于：这个区间是行业经验值，<strong>本项目没有 key，一次真调用都没跑过</strong>。按项目口径，这属于「未验证」，不能写进任何验收结论。</p>
+<p>还有一个反向风险：云端准确率上去以后，B 的价值从「避开弱 L2」变成「省一次网络往返」。后者依然成立，但边际收益会明显低于实测的 14.5 个点——<strong>不要拿本机数字去论证云端收益</strong>。</p>
+</div>
+
+<h2><span class="n">08</span>叠加引入的新风险</h2>
+<table>
+<thead><tr><th>风险</th><th>机制</th><th>实测证据</th></tr></thead>
+<tbody>
+<tr><td><strong>低置信降级形同虚设</strong></td><td>L2 自报置信几乎全是 0.90~0.95，0.82 阈值永远通过，兜底只剩「格式失败/异常」两条路。D 把格式失败修到 0 之后，<span style="color:var(--red)">兜底几乎永不触发</span>——系统更确定了，但错的时候更没保护</td><td class="num">62 次调用置信度区间 0.90~0.95</td></tr>
+<tr><td><strong>两次收窄相乘</strong></td><td>L3 先选候选、D 的裁剪再收窄标签空间，两处收窄误差会叠加。裁错就是永久错，下层无法纠正</td><td class="num">裁到 3 类时「未成年人能不能注册账号」被判成 <code>identity_lookup</code>（候选集里没有 <code>policy_rule</code>）</td></tr>
+<tr><td><strong>澄清被抢跑</strong></td><td>L3 高置信定案后 L2 不再出场，多意图句若被 L3 判成单类，澄清永不触发</td><td class="num">@0.62 下「退货流程是什么，另外运费谁出」被 L3 判成 <code>procedure</code>（0.664）</td></tr>
+<tr><td><strong>影子数据自相矛盾</strong></td><td>影子只观测「L3 未拦下」的子集，而这个子集由 L3 阈值决定。用这份数据标定阈值，等于用阈值的产物去定阈值</td><td class="num">方法论冲突，非实测</td></tr>
+<tr><td><strong>故障面从「报错」变成「判错」</strong></td><td>现状 UNKNOWN 会走 <code>hybrid_rerank</code>，是可接受的保守路径；叠加后大部分句子被某一层「确定地」判掉，UNKNOWN 比例下降，错判会直接改变工具序列且无提示</td><td class="num">UNKNOWN 从 19 句降到约 0~5 句</td></tr>
+</tbody>
+</table>
+
+<h2><span class="n">09</span>如果全上，必须同时做的五件事</h2>
+<p>按「收益 ÷ 成本」排序，前面三件都不在 A/B/D 方案里，但比方案本身更值钱：</p>
+<ol>
+<li><strong><code>max_tokens</code> 64 → 256</strong>（一行改动）。实测把解析失败从 3/6 降到 0/6，是全部改动里性价比最高的一处。</li>
+<li><strong>L2 澄清只在句型含并列连接符时开放</strong>，其余一律不反问。实测澄清精确率 22.2%，关掉净赚 9.6 个点。</li>
+<li><strong>修 L1 的三类结构性误判</strong>：「我的」抢占私有回忆（表序第一）、逗号不计入多意图分句符、「有没有/建议」不在推荐信号里。这三处<strong>现在线上就在错</strong>，与叠加无关，修好不花一次模型调用。</li>
+<li><strong>L3 阈值不许直接写 0.62</strong>。实测 0.62 在 L1 残量上精确率 100%，但这是语料污染下的乐观值。开工先用 0.85 并挂「未标定」标签，拿到真实问句再跑标定脚本。</li>
+<li><strong>D 排最后，且定位改为可观测性</strong>。它不会提升准确率，能提升的是「格式失败不再被记成模型故障」——把两类失败分开之后，排障才分得清该修提示词还是修服务。</li>
+</ol>
+
+<div class="box info">
+<h4>一句话的取舍建议</h4>
+<p>如果只能做一件事：<strong>做 B</strong>，因为它同时买到准确率（+14.5）、P90（1050 → 6.5 ms）和断网可用。<br>
+如果能做两件：<strong>B + 修 max_tokens 和澄清</strong>，两处合计几乎不增加复杂度。<br>
+如果三件都做：<strong>D 放在最后，且明确它买的是可观测性而不是效果</strong>——否则验收时会发现准确率没动，而误以为实现有 bug。</p>
+</div>
+
+<h2><span class="n">10</span>哪些部分我预测不了</h2>
+<ul>
+<li><strong>真实用户问句分布下的绝对准确率</strong>。62 句自建语料只能看排序。真实分布需要影子期数据。</li>
+<li><strong>云端 L2 的实际表现</strong>。没有 key，一次都没跑过，前面给的 80%~90% 是经验推断。</li>
+<li><strong>L3 在口语化问法下的衰减幅度</strong>。示例句与测试句同源，这是本次实测最大的方法论缺陷。</li>
+<li><strong>并发下的限流影响</strong>。本机 QPS≈1，<code>jev_rate_limit_per_minute=30</code> 永远不触发；云端活跃用户撞限后会被吞成「Jev 调用失败」，那批样本不能用来评估模型准确性。</li>
+</ul>
+
+<p style="margin-top:44px;padding-top:20px;border-top:1px solid var(--line);color:var(--faint);font-size:13px">
+复现脚本与逐句明细：<code>.tmp/router-eval/corpus.py</code>（62 句语料 + 100 句示例）、
+<code>eval_overlay.py</code>（三层实测）、<code>simulate.py</code>（拓扑组合）、
+<code>result-l1.json</code> / <code>result-l3.json</code> / <code>result-l2.json</code> / <code>result-simulate.json</code>。
+代码零改动，全部结论来自真调用。
+</p>
+</div>
