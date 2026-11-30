@@ -89,20 +89,35 @@ _SYNONYMS_SORTED = sorted(_SYNONYMS, key=lambda p: -len(p[0]))
 _NOISE_RE = re.compile(r"[*_`【】\[\]（）()「」『』\"'“”‘’]+")
 # 理由字段开头的分隔符与连接符号
 _LEADING_JUNK_RE = re.compile(r"^[\s|｜:：—–·,，、;；.\-]+")
+# 理由开头的判定词残片（截断形态，如 "CORR|"）——同义层命中后残片会落在理由位置。
+# 仅当残片后接分隔符/行尾/「空格+中文」时才剥，避免误伤英文理由首词（如 "partial credit..."）
+_VERDICT_FRAG_RE = re.compile(
+    r"^(?:cor|part|wro|pas|fai|verdict)\w{0,6}(?=$|[|｜:：,，;；]|\s+[\u4e00-\u9fff])",
+    re.IGNORECASE)
 # 模板回显特征词：命中即跳过整行（裁判把指令抄回来的防御）
 _ECHO_MARKS = ("取值", "格式：", "VERDICT|", "必须且只能", "判定格式")
 
 
+# L1 精确令牌正则（判定与 matched_by 标注共用，改一处即同步）
+_EXACT_TOKEN_RE = re.compile(r"\b(CORRECT|PARTIALLY|PARTIAL|WRONG|PASSED|PASS|FAILED|FAIL)\b",
+                             re.IGNORECASE)
+
+
 def _exact_verdict(cleaned: str):
-    """L1：英文精确令牌。返回 (verdict, match_end) 或 None。"""
-    m = re.search(r"\b(CORRECT|PARTIALLY|PARTIAL|WRONG)\b", cleaned, re.IGNORECASE)
+    """L1：英文精确令牌（含 PASS/FAIL 口语变体）。返回 (verdict, match_end) 或 None。"""
+    m = _EXACT_TOKEN_RE.search(cleaned)
     if not m:
         return None
     verdict = m.group(1).upper()
-    if verdict == "PARTIALLY":
+    if verdict in ("PARTIALLY",):
         verdict = "PARTIAL"
+    elif verdict in ("PASS", "PASSED"):
+        verdict = "CORRECT"
+    elif verdict in ("FAIL", "FAILED"):
+        verdict = "WRONG"
     # 防呆 1：一行含 ≥2 个不同令牌 → 模板回显，放弃该行
-    found = {t for t in _VERDICTS if re.search(rf"\b{t}\b", cleaned, re.IGNORECASE)}
+    tokens = _VERDICTS + ("PASS", "PASSED", "FAIL", "FAILED")
+    found = {t for t in tokens if re.search(rf"\b{t}\b", cleaned, re.IGNORECASE)}
     if len(found) >= 2:
         return None
     # 防呆 2：CORRECT 被否定（"NOT CORRECT" / "并不正确"式英文否定）
@@ -127,8 +142,18 @@ def _synonym_verdict(cleaned: str):
 
 
 def _extract_reason(text: str, after: int) -> str:
-    """取判定词之后的理由：剥分隔符，截 120 字；缺失给占位说明。"""
-    tail = _LEADING_JUNK_RE.sub("", text[after:].strip())
+    """取判定词之后的理由：交替剥「分隔符/判定词残片」，截 120 字；缺失给占位。
+
+    例："：CORR|给出温度" → 剥"："→ 剥残片"CORR" → 剥"|" → "给出温度"。
+    """
+    tail = text[after:]
+    for _ in range(4):
+        stripped = _LEADING_JUNK_RE.sub("", tail).strip()
+        m = _VERDICT_FRAG_RE.match(stripped)
+        if not m and stripped == tail.strip():
+            break  # 既无分隔符可剥、又无残片可剥，收敛
+        tail = stripped[m.end():] if m else stripped
+    tail = tail.strip()
     return (tail or "（裁判未给理由）")[:120]
 
 
@@ -153,8 +178,7 @@ def parse_judge_output(raw: str) -> dict:
         if hit:
             verdict, end = hit
             result.update(verdict=verdict,
-                          matched_by="exact" if cleaned and re.search(
-                              r"\b(CORRECT|PARTIALLY|PARTIAL|WRONG)\b", cleaned, re.I) else "synonym",
+                          matched_by="exact" if _EXACT_TOKEN_RE.search(cleaned) else "synonym",
                           line_no=lineno,
                           reason=_extract_reason(cleaned, end))
             return result

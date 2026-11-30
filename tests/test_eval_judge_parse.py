@@ -138,3 +138,33 @@ def test_multiline_preamble_then_synonym():
     out = _check_structure(parse(raw))
     assert out["verdict"] == "CORRECT"
     assert out["line_no"] == 2
+
+
+# ---------- 判定词不全（残缺形态） ----------
+
+def test_pass_fail_colloquial_tokens():
+    out = _check_structure(parse("第一行判定：\n\nPASS|两条标准都满足"))
+    assert out["verdict"] == "CORRECT"
+    assert out["line_no"] == 3
+    out = _check_structure(parse("FAILED|数字与实况不符"))
+    assert out["verdict"] == "WRONG"
+
+
+def test_truncated_token_reason_cleanup():
+    # 判定词残片落在理由位置时应被剥掉，只留真理由
+    out = _check_structure(parse("回答基本达标：CORR|给出了温度但缺结论"))
+    assert out["verdict"] == "PARTIAL"
+    assert out["reason"] == "给出了温度但缺结论"
+
+
+def test_fragment_not_stripped_from_english_reason():
+    # 英文理由首词以 cor/part 开头但后接空格+英文 → 不得误剥
+    out = _check_structure(parse("PARTIAL | partial credit: temperature only"))
+    assert out["verdict"] == "PARTIAL"
+    assert out["reason"].startswith("partial credit")
+
+
+def test_unrecognizable_fragment_stays_unparsed():
+    # 残词不足以构成判定 → 保守 UNPARSED，不猜
+    out = _check_structure(parse("partia 温度有了建议没给"))
+    assert out["verdict"] == "UNPARSED"
