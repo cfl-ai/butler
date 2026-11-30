@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import re
 import sys
 import time
 from pathlib import Path
@@ -45,7 +46,140 @@ JUDGE_TMPL = """你是评测裁判。根据「评判标准」判定回答质量�
 回答：{answer}
 
 只输出一行，格式：VERDICT|理由
-VERDICT 取值：CORRECT（完全达标）/ PARTIAL（部分达标）/ WRONG（未达标或编造）"""
+VERDICT 必须且只能是：CORRECT（完全达标）/ PARTIAL（部分达标）/ WRONG（未达标或编造）
+除这一行外不要输出任何其他内容。"""
+
+# ============================================================
+# 裁判输出解析（字段提取与映射规则，v2）
+#
+# 统一输出结构（每条判定一个 dict，字段固定、可人工复核）：
+#   verdict     : CORRECT / PARTIAL / WRONG / UNPARSED（四值封闭集）
+#   reason      : 分隔符后的理由；缺失时给占位说明，绝不返回空串
+#   raw         : 裁判原始输出（裁剪至 200 字）——解析失败时人工复核依据
+#   matched_by  : exact（英文精确令牌）/ synonym（中文同义映射）/ empty / unparsed
+#   line_no     : 命中行号（1 起）；未命中为 0
+#
+# 三层匹配，逐行扫描、命中即停：
+#   L1 精确令牌：CORRECT/PARTIAL(LY)/WRONG（忽略大小写、容忍加粗/括号/列表符号/
+#      标签前缀如「判定：」）。防呆两条：
+#      - 一行内出现 ≥2 个不同令牌 → 视为模板回显，跳过该行
+#      - CORRECT 前紧邻否定词（NOT/不/非/未）→ 判 WRONG（如 "NOT CORRECT"）
+#   L2 中文同义映射：按词长降序扫描（防止「不正确」「部分正确」被短词「正确」
+#      抢先误命中），同一行取最早出现位置。
+#   L3 兜底：整段输出无任何可识别判定 → UNPARSED，raw 原样保留供人工复核。
+# ============================================================
+
+_VERDICTS = ("CORRECT", "PARTIAL", "WRONG")
+
+# (中文短语, 归一判定)——扫描按词长降序进行
+_SYNONYMS = (
+    ("部分正确", "PARTIAL"), ("部分达标", "PARTIAL"), ("部分满足", "PARTIAL"),
+    ("基本达标", "PARTIAL"), ("基本正确", "PARTIAL"), ("大体正确", "PARTIAL"),
+    ("勉强达标", "PARTIAL"),
+    ("完全正确", "CORRECT"), ("完全达标", "CORRECT"), ("完全满足", "CORRECT"),
+    ("不正确", "WRONG"), ("不达标", "WRONG"), ("未达标", "WRONG"),
+    ("不合格", "WRONG"), ("未通过", "WRONG"), ("不满足", "WRONG"),
+    ("正确", "CORRECT"), ("达标", "CORRECT"), ("合格", "CORRECT"),
+    ("通过", "CORRECT"), ("答对", "CORRECT"),
+    ("错误", "WRONG"), ("编造", "WRONG"), ("答错", "WRONG"),
+)
+_SYNONYMS_SORTED = sorted(_SYNONYMS, key=lambda p: -len(p[0]))
+
+# 清掉不影响判定的排版噪音：加粗、各类括号引号、列表符号前的装饰
+_NOISE_RE = re.compile(r"[*_`【】\[\]（）()「」『』\"'“”‘’]+")
+# 理由字段开头的分隔符与连接符号
+_LEADING_JUNK_RE = re.compile(r"^[\s|｜:：—–·,，、;；.\-]+")
+# 模板回显特征词：命中即跳过整行（裁判把指令抄回来的防御）
+_ECHO_MARKS = ("取值", "格式：", "VERDICT|", "必须且只能", "判定格式")
+
+
+def _exact_verdict(cleaned: str):
+    """L1：英文精确令牌。返回 (verdict, match_end) 或 None。"""
+    m = re.search(r"\b(CORRECT|PARTIALLY|PARTIAL|WRONG)\b", cleaned, re.IGNORECASE)
+    if not m:
+        return None
+    verdict = m.group(1).upper()
+    if verdict == "PARTIALLY":
+        verdict = "PARTIAL"
+    # 防呆 1：一行含 ≥2 个不同令牌 → 模板回显，放弃该行
+    found = {t for t in _VERDICTS if re.search(rf"\b{t}\b", cleaned, re.IGNORECASE)}
+    if len(found) >= 2:
+        return None
+    # 防呆 2：CORRECT 被否定（"NOT CORRECT" / "并不正确"式英文否定）
+    if verdict == "CORRECT":
+        head = cleaned[max(0, m.start() - 6):m.start()].upper()
+        if re.search(r"(NOT| NEVER )", head) or any(w in cleaned[max(0, m.start() - 3):m.start()] for w in ("不", "非", "未")):
+            verdict = "WRONG"
+    return verdict, m.end()
+
+
+def _synonym_verdict(cleaned: str):
+    """L2：中文同义映射。返回 (verdict, match_end) 或 None。"""
+    hits = []
+    for phrase, verdict in _SYNONYMS_SORTED:
+        pos = cleaned.find(phrase)
+        if pos >= 0:
+            hits.append((pos, phrase, verdict))
+    if not hits:
+        return None
+    pos, phrase, verdict = min(hits, key=lambda h: (h[0], -len(h[1])))
+    return verdict, pos + len(phrase)
+
+
+def _extract_reason(text: str, after: int) -> str:
+    """取判定词之后的理由：剥分隔符，截 120 字；缺失给占位说明。"""
+    tail = _LEADING_JUNK_RE.sub("", text[after:].strip())
+    return (tail or "（裁判未给理由）")[:120]
+
+
+def parse_judge_output(raw: str) -> dict:
+    """裁判自由文本 → 统一判定结构（见文件头映射规则）。纯函数，可单测。"""
+    result = {"verdict": "UNPARSED", "reason": "", "matched_by": "unparsed",
+              "line_no": 0, "raw": (raw or "").strip()[:200]}
+    if not raw or not raw.strip():
+        result["reason"] = "裁判输出为空"
+        return result
+
+    for lineno, line in enumerate(raw.strip().splitlines(), start=1):
+        text = line.strip().lstrip("-•*0123456789.、）) ").strip()
+        if not text:
+            continue
+        if any(mark in text for mark in _ECHO_MARKS):
+            continue  # 指令回显行，跳过
+        cleaned = _NOISE_RE.sub(" ", text).strip()
+        if not cleaned:
+            continue
+        hit = _exact_verdict(cleaned) or _synonym_verdict(cleaned)
+        if hit:
+            verdict, end = hit
+            result.update(verdict=verdict,
+                          matched_by="exact" if cleaned and re.search(
+                              r"\b(CORRECT|PARTIALLY|PARTIAL|WRONG)\b", cleaned, re.I) else "synonym",
+                          line_no=lineno,
+                          reason=_extract_reason(cleaned, end))
+            return result
+
+    result["reason"] = "未能识别判定词，请人工复核 raw 字段"
+    return result
+
+
+async def judge(gateway, q: str, criteria: str, answer: str) -> dict:
+    """请求裁判并返回统一判定结构（parse_judge_output 的异步外壳）。"""
+    if not answer:
+        return {"verdict": "WRONG", "reason": "空回答（被评方未产出内容）",
+                "matched_by": "empty", "line_no": 0, "raw": ""}
+    res = await gateway.chat(
+        user_id="eval_loop", provider="deepseek", model=_SETTINGS.deepseek_model,
+        messages=[ChatMessage("user", JUDGE_TMPL.format(q=q, criteria=criteria, answer=answer))],
+        max_tokens=160,
+    )
+    parsed = parse_judge_output(res.text)
+    # 完整性校验：verdict 必须落在封闭四值集内，reason 必须非空——
+    # 不变量由 parse_judge_output 构造保证，这里双保险，违例降级 UNPARSED。
+    if parsed["verdict"] not in _VERDICTS + ("UNPARSED",) or not parsed["reason"]:
+        parsed.update(verdict="UNPARSED", matched_by="unparsed",
+                      reason="完整性校验失败，请人工复核 raw 字段")
+    return parsed
 
 
 async def run_mode(gateway, registry, question: str, mode: str) -> dict:
@@ -93,22 +227,6 @@ async def run_mode(gateway, registry, question: str, mode: str) -> dict:
             "fallback": fallback}
 
 
-async def judge(gateway, q: str, criteria: str, answer: str) -> tuple[str, str]:
-    if not answer:
-        return "WRONG", "空回答"
-    import re
-    res = await gateway.chat(
-        user_id="eval_loop", provider="deepseek", model=_SETTINGS.deepseek_model,
-        messages=[ChatMessage("user", JUDGE_TMPL.format(q=q, criteria=criteria, answer=answer))],
-        max_tokens=120,
-    )
-    line = res.text.strip().splitlines()[0]
-    m = re.search(r"CORRECT|PARTIAL|WRONG", line, re.IGNORECASE)
-    verdict = m.group(0).upper() if m else "UNPARSED"
-    reason = line[:80]
-    return verdict, reason
-
-
 _SETTINGS = None
 
 
@@ -125,19 +243,23 @@ async def main() -> None:
         print(f"\n▶ {q}")
         for mode in ("off", "on"):
             r = await run_mode(gateway, registry, q, mode)
-            verdict, reason = await judge(gateway, q, criteria, r["answer"])
-            r.update({"mode": mode, "verdict": verdict, "judge_reason": reason})
+            j = await judge(gateway, q, criteria, r["answer"])
+            # 判定详情全部落档：matched_by/line_no/raw 供人工复核与抽查
+            r.update({"mode": mode, "verdict": j["verdict"],
+                      "judge_reason": j["reason"], "judge_matched_by": j["matched_by"],
+                      "judge_line_no": j["line_no"], "judge_raw": j["raw"]})
             row[mode] = r
-            print(f"  [{mode}] {verdict:<7} {r['latency_ms']:>6}ms 轮次={r['rounds']} "
-                  f"工具调用={r['tool_calls']} {'(撞顶!)' if r['truncated'] else ''} "
+            print(f"  [{mode}] {j['verdict']:<7}({j['matched_by']}) {r['latency_ms']:>6}ms "
+                  f"轮次={r['rounds']} 工具调用={r['tool_calls']} "
+                  f"{'(撞顶!)' if r['truncated'] else ''} "
                   f"{('跳过:' + r['skipped']) if r['skipped'] else ''}")
         results.append(row)
 
-    # 汇总
+    # 汇总（含完整性指标：unparsed 计数，>0 时提示人工复核）
     def _score(mode):
         v = [r[mode]["verdict"] for r in results]
         return {"correct": v.count("CORRECT"), "partial": v.count("PARTIAL"),
-                "wrong": v.count("WRONG"),
+                "wrong": v.count("WRONG"), "unparsed": v.count("UNPARSED"),
                 "avg_latency_ms": round(sum(r[mode]["latency_ms"] for r in results) / len(results))}
 
     summary = {"off": _score("off"), "on": _score("on"),
@@ -148,6 +270,9 @@ async def main() -> None:
     dest.mkdir(parents=True, exist_ok=True)
     (dest / "result.json").write_text(json.dumps(out, ensure_ascii=False, indent=2), encoding="utf-8")
     print(f"\n== 汇总 ==\noff: {summary['off']}\non:  {summary['on']}")
+    unparsed = summary["off"]["unparsed"] + summary["on"]["unparsed"]
+    if unparsed:
+        print(f"⚠ {unparsed} 条判定解析失败（UNPARSED），请人工复核 result.json 中对应条目的 judge_raw 字段")
     print(f"证据已写入 {dest / 'result.json'}")
 
 
