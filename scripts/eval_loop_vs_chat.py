@@ -71,6 +71,29 @@ VERDICT 必须且只能是：CORRECT（完全达标）/ PARTIAL（部分达标�
 
 _VERDICTS = ("CORRECT", "PARTIAL", "WRONG")
 
+# ============================================================
+# 抢救通道（UNPARSED 的一次性复核，反幻觉三道闸）
+# 触发：仅当首次判定为 UNPARSED（无法确定语义）。
+# 流程：K 路打分并发 → 按分排序，<9 直接丢（不留存不占内存）→
+#       ≥9 且引用逐字校验通过的候选 → 单次最终确认判定 → 采纳或丢弃。
+# 有界性：每个 UNPARSED 只做一轮抢救，绝不循环重试；全程审计计数落档，
+#         被丢弃的候选内容不写入 result.json。
+# ============================================================
+RESCUE_K = 3              # 并发打分路数
+RESCUE_ADOPT_SCORE = 9    # 10 分制采纳门槛
+
+RESCUE_TMPL = """你是复核裁判。此前的一次判定输出无法被程序解析，现在换更严格的方式重判。
+
+问题：{q}
+评判标准：{criteria}
+回答：{answer}
+
+要求：
+1. 给出 0-10 整数分（10=完全达标，9=仅微小瑕疵，≤8=不采纳）。
+2. 结论必须是 CORRECT / PARTIAL / WRONG 之一。
+3. 必须从「回答」原文摘一处不超过 30 字的片段作依据（摘录会被程序逐字校验，编造即作废）。
+只输出一行，格式：分数|结论|摘录片段"""
+
 # (中文短语, 归一判定)——扫描按词长降序进行
 _SYNONYMS = (
     ("部分正确", "PARTIAL"), ("部分达标", "PARTIAL"), ("部分满足", "PARTIAL"),
@@ -206,6 +229,91 @@ async def judge(gateway, q: str, criteria: str, answer: str) -> dict:
     return parsed
 
 
+# ---------- 抢救通道（监督设计见文件头注释） ----------
+
+def _norm_text(s: str) -> str:
+    """引用校验用的归一化：去空白与常用标点、转小写。"""
+    return re.sub(r"[\s，。、；：？！,.;:?!\"'“”‘’「」『』（）()\-—·…]", "", s or "").lower()
+
+
+def _quote_verified(quote: str, answer: str) -> bool:
+    """程序性监督：摘录必须逐字出现在原回答里（防裁判编造依据）。"""
+    if not quote:
+        return False
+    return _norm_text(quote) in _norm_text(answer)
+
+
+def _parse_rescue_output(text: str, answer: str) -> dict:
+    """解析单路打分输出：分数|结论|摘录。纯函数，可单测。"""
+    sample = {"score": None, "verdict": "UNPARSED", "quote": "",
+              "quote_ok": False, "raw": (text or "").strip()[:200]}
+    if not text or not text.strip():
+        return sample
+    parts = re.split(r"[|｜]", text.strip().splitlines()[0], maxsplit=2)
+    if len(parts) >= 2:
+        sm = re.search(r"\b(10|[0-9])\b", parts[0])
+        if sm:
+            sample["score"] = int(sm.group(1))
+            sample["verdict"] = parse_judge_output(parts[1])["verdict"]
+            if len(parts) >= 3:
+                sample["quote"] = parts[2].strip().strip("\"'「」『』")
+                sample["quote_ok"] = _quote_verified(sample["quote"], answer)
+    return sample
+
+
+def _rank_candidates(samples: list) -> tuple[list, list]:
+    """排序与过滤。纯函数：返回 (按分降序的全样本, 入选候选)。
+
+    入选双门槛：score ≥ 9 且引用逐字校验通过且结论可解析；不达标统一直接丢。
+    """
+    ranked = sorted((s for s in samples if s["score"] is not None),
+                    key=lambda s: -s["score"])
+    candidates = [s for s in ranked
+                  if s["score"] >= RESCUE_ADOPT_SCORE and s["quote_ok"]
+                  and s["verdict"] in _VERDICTS]
+    return ranked, candidates
+
+
+async def rescue_verdict(gateway, q: str, criteria: str, answer: str) -> dict:
+    """UNPARSED 的抢救：K 路打分并发 → 过滤排序 → 最高分候选单次确认。
+
+    有界承诺：单轮、K+1 次调用封顶，之后要么采纳要么永久丢弃，绝不循环。
+    监督：丢弃只留计数不留内容；审计字典整体返回供 result.json 落档。
+    """
+    if not answer:
+        return {"adopted": False, "verdict": "UNPARSED",
+                "audit": {"attempts": 0, "note": "空回答不进入抢救"}}
+    samples = await asyncio.gather(
+        *[self_rescue_call(gateway, q, criteria, answer) for _ in range(RESCUE_K)])
+    ranked, candidates = _rank_candidates(samples)
+    audit = {"attempts": len(samples), "parsed": len(ranked),
+             "candidates": len(candidates), "max_score": ranked[0]["score"] if ranked else None,
+             "discarded": len(samples) - len(candidates),
+             "adopted": False, "verdict": "UNPARSED", "final_raw": ""}
+    if candidates:
+        # 采纳前的最终确认判定：复用标准裁判模板，单次、可解析才放行
+        res = await gateway.chat(
+            user_id="eval_loop", provider="deepseek", model=_SETTINGS.deepseek_model,
+            messages=[ChatMessage("user", JUDGE_TMPL.format(q=q, criteria=criteria,
+                                                            answer=answer))],
+            max_tokens=160)
+        conf = parse_judge_output(res.text)
+        audit["final_raw"] = conf["raw"]
+        if conf["verdict"] in _VERDICTS:
+            audit.update(adopted=True, verdict=conf["verdict"])
+    return {"adopted": audit["adopted"], "verdict": audit["verdict"], "audit": audit}
+
+
+async def self_rescue_call(gateway, q: str, criteria: str, answer: str) -> dict:
+    """单路打分调用（RESCUE_TMPL）。独立成函数便于并发与测试替换。"""
+    res = await gateway.chat(
+        user_id="eval_loop", provider="deepseek", model=_SETTINGS.deepseek_model,
+        messages=[ChatMessage("user", RESCUE_TMPL.format(q=q, criteria=criteria,
+                                                         answer=answer))],
+        max_tokens=160)
+    return _parse_rescue_output(res.text, answer)
+
+
 async def run_mode(gateway, registry, question: str, mode: str) -> dict:
     # 受控变量：两侧都钉死 deepseek——唯一变量是「有没有工具循环」
     PROVIDER = "deepseek"
@@ -268,6 +376,13 @@ async def main() -> None:
         for mode in ("off", "on"):
             r = await run_mode(gateway, registry, q, mode)
             j = await judge(gateway, q, criteria, r["answer"])
+            # 抢救通道：仅 UNPARSED 触发，单轮有界（详见 rescue_verdict）
+            if j["verdict"] == "UNPARSED":
+                rc = await rescue_verdict(gateway, q, criteria, r["answer"])
+                r["rescue"] = rc["audit"]  # 只落计数与审计，丢弃内容不留存
+                if rc["adopted"]:
+                    j.update(verdict=rc["verdict"], matched_by="rescued",
+                             reason=f"抢救通道采纳：打分≥{RESCUE_ADOPT_SCORE}且引用校验通过，确认判定通过")
             # 判定详情全部落档：matched_by/line_no/raw 供人工复核与抽查
             r.update({"mode": mode, "verdict": j["verdict"],
                       "judge_reason": j["reason"], "judge_matched_by": j["matched_by"],
@@ -289,6 +404,16 @@ async def main() -> None:
     summary = {"off": _score("off"), "on": _score("on"),
                "tool_registry": registry.names(),
                "note": "6 题小规模；裁判=deepseek LLM-as-judge 非人工标注"}
+    # 监督汇总：抢救通道的调用与采纳/丢弃全部计数（丢弃内容不留存）
+    rescues = [r[mode]["rescue"] for row in results for mode in ("off", "on")
+               if isinstance(row[mode].get("rescue"), dict)]
+    summary["supervision"] = {
+        "rescue_cases": len(rescues),
+        "rescue_attempts": sum(x.get("attempts", 0) for x in rescues),
+        "rescued_adopted": sum(1 for x in rescues if x.get("adopted")),
+        "rescued_discarded": sum(x.get("discarded", 0) for x in rescues),
+        "max_score_seen": max((x.get("max_score") or 0) for x in rescues) if rescues else None,
+    }
     out = {"summary": summary, "cases": results}
     dest = ROOT / "ai_butler" / "evaluation" / "datasets" / "loop_vs_chat"
     dest.mkdir(parents=True, exist_ok=True)
@@ -297,6 +422,11 @@ async def main() -> None:
     unparsed = summary["off"]["unparsed"] + summary["on"]["unparsed"]
     if unparsed:
         print(f"⚠ {unparsed} 条判定解析失败（UNPARSED），请人工复核 result.json 中对应条目的 judge_raw 字段")
+    sv = summary["supervision"]
+    if sv["rescue_cases"]:
+        print(f"监督：抢救 {sv['rescue_cases']} 例（调用 {sv['rescue_attempts']} 次，"
+              f"采纳 {sv['rescued_adopted']}，丢弃 {sv['rescued_discarded']}，最高分 {sv['max_score_seen']}）"
+              f"——丢弃内容未留存")
     print(f"证据已写入 {dest / 'result.json'}")
 
 

@@ -168,3 +168,44 @@ def test_unrecognizable_fragment_stays_unparsed():
     # 残词不足以构成判定 → 保守 UNPARSED，不猜
     out = _check_structure(parse("partia 温度有了建议没给"))
     assert out["verdict"] == "UNPARSED"
+
+
+# ---------- 抢救通道（反幻觉监督逻辑，纯函数部分） ----------
+
+ANSWER = "成都今天最高气温约 18 度，早晚温差大，建议穿薄外套。"
+
+
+def test_quote_verified_exact_and_normalized():
+    v = mod._quote_verified
+    assert v("成都今天最高气温约 18 度", ANSWER)          # 原文逐字
+    assert v("最高气温约18度", ANSWER)                     # 空格差异容忍
+    assert v("建议穿薄外套。", ANSWER)                     # 含标点容忍
+    assert not v("成都今天最高气温约 20 度", ANSWER)       # 数字被改 → 编造，拒
+    assert not v("成都紫外线很强", ANSWER)                 # 原文没有的话 → 编造，拒
+    assert not v("", ANSWER)
+
+
+def test_parse_rescue_output_full_line():
+    s = mod._parse_rescue_output("9|CORRECT|最高气温约 18 度", ANSWER)
+    assert s["score"] == 9 and s["verdict"] == "CORRECT"
+    assert s["quote_ok"] is True
+
+
+def test_parse_rescue_output_fabricated_quote_rejected():
+    s = mod._parse_rescue_output("9|CORRECT|成都今天紫外线很强", ANSWER)
+    assert s["score"] == 9
+    assert s["quote_ok"] is False                          # 编造依据 → 不可入选
+
+
+def test_parse_rescue_output_garbage():
+    s = mod._parse_rescue_output("我觉得还行吧", ANSWER)
+    assert s["score"] is None and s["verdict"] == "UNPARSED"
+
+
+def test_rank_candidates_threshold_and_ranking():
+    mk = lambda sc, ok=True, v="CORRECT": {"score": sc, "verdict": v, "quote_ok": ok}
+    ranked, cands = mod._rank_candidates([mk(7), mk(9, ok=False), mk(10), mk(8), mk(9, v="PARTIAL")])
+    assert [s["score"] for s in ranked] == [10, 9, 9, 8, 7]        # 排序稳定
+    assert [s["score"] for s in cands] == [10, 9]                  # <9 与引用不合格全丢
+    ranked, cands = mod._rank_candidates([mk(8), mk(6, ok=False)])
+    assert cands == []                                             # 全不达标 → 空，统一直接丢
