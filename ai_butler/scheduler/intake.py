@@ -577,6 +577,8 @@ class IntakeReport:
                 "truncated": bool(res.truncated) if res else False,
                 "tool_calls": len(res.tool_results) if res else 0,
                 "degradation": list(res.degradation) if res else [],
+                #: 全链路 trace id：与会话 journal 的 trace 可互查（实践 9）
+                "trace_id": getattr(res, "trace_id", "") or "",
                 #:：每次调用的明细（工具名 / 入参 / 成败 / 结果摘要）。
                 #: 只报「调了 3 次」等于让用户看不见过程 —— 而过程正是他要的。
                 "calls": [_call_view(r) for r in (res.tool_results if res else ())],

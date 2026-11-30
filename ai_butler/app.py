@@ -1362,6 +1362,11 @@ def create_app(settings: Settings, redis, *, chat_gateway=None,
                 conversation_id = resolution.conversation_id
                 conversation_note = resolution.note
 
+        # 全链路 trace id（实践 9）：入口生成一次，ContextVar 下沉到
+        # 路由/工具循环/降级——journal 与 ToolLoopResult.trace_id 可互查。
+        from ai_butler.infra.trace_context import new_trace_id
+        session_trace_id = new_trace_id("chat")
+
         def _journal_session_trace(events: list) -> None:
             """流结束：折一条 AgentTrace 写进事件账本。
 
@@ -1372,8 +1377,10 @@ def create_app(settings: Settings, redis, *, chat_gateway=None,
             if trace_journal is None or not events:
                 return
             try:
+                # trace id 在流开始时生成（new_trace_id，见 generator 外层），
+                # 工具循环经 ContextVar 拿到的是同一条——journal 与降级痕迹可互查。
                 trace = trace_from_events(
-                    trace_id=f"chat:{uuid.uuid4().hex}",
+                    trace_id=session_trace_id or f"chat:{uuid.uuid4().hex}",
                     question=utterance, events=events)
                 write_trace(trace_journal, trace, extra={
                     "user_id": user_id,

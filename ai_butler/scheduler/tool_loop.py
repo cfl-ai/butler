@@ -59,6 +59,8 @@ class ToolLoopResult:
     #: 是否撞到 max_tool_rounds 上限。True 意味着**未收敛**，必须如实告知，
     #: 不能当成正常完成。
     truncated: bool = False
+    #: 全链路 trace id（入口生成、ContextVar 下沉；空 = 入口未开启埋点）。
+    trace_id: str = ""
 
     @property
     def ok(self) -> bool:
@@ -83,6 +85,10 @@ class FunctionCallLoop:
     async def run(self, *, user_id: str, messages: Sequence[ChatMessage],
                   tools: Sequence[Mapping[str, Any]], **chat_kwargs: Any) -> ToolLoopResult:
         """跑到「模型不再要求调工具」或「轮次用尽」为止。"""
+        # 全链路 trace（实践 9）：入口 ContextVar 里的 id 直接继承——
+        # asyncio 任务复制上下文，这里拿到的就是本次对话的同一 id。
+        from ai_butler.infra.trace_context import current_trace_id
+        tid = current_trace_id()
         convo = list(messages)
         results: list[ToolResult] = []
         notes: list[str] = []
@@ -93,7 +99,8 @@ class FunctionCallLoop:
             if not reply.tool_calls:
                 return ToolLoopResult(text=reply.text, rounds=round_index,
                                       tool_results=tuple(results),
-                                      degradation=tuple(notes), truncated=False)
+                                      degradation=tuple(notes), truncated=False,
+                                      trace_id=tid)
 
             for call, outcome in await self._execute_round(reply.tool_calls, user_id):
                 # **模型是不可信调用方**：它会叫错工具名、会传错参数 —— 这不是异常，
@@ -122,7 +129,7 @@ class FunctionCallLoop:
 
         return ToolLoopResult(
             text="", rounds=self.max_rounds, tool_results=tuple(results),
-            degradation=tuple(notes), truncated=True)
+            degradation=tuple(notes), truncated=True, trace_id=tid)
 
     # ---------------- 执行段 ---------------- #
     def _all_readonly(self, calls: Sequence[ModelToolCall]) -> bool:
