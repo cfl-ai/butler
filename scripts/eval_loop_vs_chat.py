@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
 import re
 import sys
 import time
@@ -83,13 +84,33 @@ _VERDICTS = ("CORRECT", "PARTIAL", "WRONG")
 # S1 首判 judge()      输入=回答文本 → 输出=统一判定结构；LLM 只做判定，不做格式自由发挥
 # S2 解析 parse_judge_output  纯函数，永不调用 LLM；唯一失败信号 = UNPARSED
 # S3 抢救 rescue_verdict      仅 S2 的 UNPARSED 可触发（唯一入口）；单轮 K+1 调用封顶
-#    S3a K 路打分（并发，摘录依据）→ S3b 过滤排序（≥9+引用校验+候选一致）→ S3c 确认判定（须与候选同判）
+#    S3a K 路打分（并发，摘录依据，独立模型）→ S3b 过滤排序（≥9+引用校验+候选一致）
+#    → S3c 确认判定（独立模型，须与候选同判）；降级同源时 audit.source=self 显式标注
 # S4 监督 supervision  只读各阶段审计字典，不回写上游；丢弃内容不留存
 # 链接契约：上游失败是下游的唯一触发条件；任何阶段不得跳过边界直连其它阶段；
 #           对外输出恒为封闭四值集 verdict（CORRECT/PARTIAL/WRONG/UNPARSED）。
 # ============================================================
 RESCUE_K = 3              # 并发打分路数
 RESCUE_ADOPT_SCORE = 9    # 10 分制采纳门槛
+
+# ---------- 抢救通道独立模型（Goodhart 缺口修补，2026-11-30） ----------
+# 首判（S1）与被评方同走 deepseek 是受控变量设计；但抢救通道 S3a/S3c 若也用
+# deepseek，就形成「同源自评」残留。默认改走独立模型（openai-compatible BYOK，
+# 端点/key/模型全环境变量注入）；无独立 key 时降级同源，audit.source 显式
+# 标注 "self"，监督汇总可见——绝不静默。
+RESCUE_PROVIDER = os.getenv("RESCUE_PROVIDER", "openai-compatible")
+RESCUE_MODEL = os.getenv("RESCUE_MODEL", "glm-4-flash")
+RESCUE_BASE_URL = os.getenv("RESCUE_BASE_URL", "https://open.bigmodel.cn/api/paas/v4/")
+RESCUE_API_KEY = os.getenv("RESCUE_API_KEY") or os.getenv("ZAI_API_KEY", "")
+
+def _rescue_call_kwargs() -> dict:
+    """抢救通道调用的网关参数：独立模型可用则走独立，否则降级同源并如实标注。"""
+    if RESCUE_PROVIDER and RESCUE_MODEL and RESCUE_API_KEY and RESCUE_BASE_URL:
+        return {"provider": RESCUE_PROVIDER, "model": RESCUE_MODEL,
+                "base_url": RESCUE_BASE_URL, "api_key": RESCUE_API_KEY,
+                "source": "independent"}
+    return {"provider": "deepseek", "model": _SETTINGS.deepseek_model,
+            "source": "self"}
 
 RESCUE_TMPL = """你是复核裁判。此前的一次判定输出无法被程序解析，现在换更严格的方式重判。
 
@@ -298,27 +319,32 @@ async def rescue_verdict(gateway, q: str, criteria: str, answer: str) -> dict:
 
     有界承诺：单轮、K+1 次调用封顶，之后要么采纳要么永久丢弃，绝不循环。
     监督：丢弃只留计数不留内容；审计字典整体返回供 result.json 落档。
+    独立性：S3a 打分与 S3c 确认默认走独立模型（_rescue_call_kwargs），
+    与 S1 首判不同源——同源自评是 Goodhart 陷阱，降级同源时 audit 如实标注。
     """
     if not answer:
         return {"adopted": False, "verdict": "UNPARSED",
                 "audit": {"attempts": 0, "note": "空回答不进入抢救"}}
+    rkw = _rescue_call_kwargs()
     samples = await asyncio.gather(
-        *[self_rescue_call(gateway, q, criteria, answer) for _ in range(RESCUE_K)])
+        *[self_rescue_call(gateway, q, criteria, answer, rkw) for _ in range(RESCUE_K)])
     ranked, candidates = _rank_candidates(samples)
-    audit = {"attempts": len(samples), "parsed": len(ranked),
+    audit = {"source": rkw["source"], "rescue_model": rkw.get("model", ""),
+             "attempts": len(samples), "parsed": len(ranked),
              "candidates": len(candidates), "max_score": ranked[0]["score"] if ranked else None,
              "discarded": len(samples) - len(candidates),
              "adopted": False, "verdict": "UNPARSED", "final_raw": ""}
     if candidates:
         top = candidates[0]
-        # 采纳前的最终确认判定：复用标准裁判模板，单次、有界。
+        # 采纳前的最终确认判定：复用标准裁判模板，单次、有界，与打分同源独立模型。
         # 终门（_confirm_gate）：确认结论必须与候选同判——确认只是复核，
         # 无权改写候选结论；不一致说明前路有噪声，统一丢弃。
         res = await gateway.chat(
-            user_id="eval_loop", provider="deepseek", model=_SETTINGS.deepseek_model,
-            messages=[ChatMessage("user", JUDGE_TMPL.format(q=q, criteria=criteria,
-                                                            answer=answer))],
-            max_tokens=160)
+            user_id="eval_loop", messages=[ChatMessage("user", JUDGE_TMPL.format(
+                q=q, criteria=criteria, answer=answer))],
+            max_tokens=160,
+            provider=rkw.get("provider"), model=rkw.get("model"),
+            base_url=rkw.get("base_url"), api_key=rkw.get("api_key"))
         conf = parse_judge_output(res.text)
         audit["final_raw"] = conf["raw"]
         audit["confirm_verdict"] = conf["verdict"]
@@ -329,13 +355,19 @@ async def rescue_verdict(gateway, q: str, criteria: str, answer: str) -> dict:
     return {"adopted": audit["adopted"], "verdict": audit["verdict"], "audit": audit}
 
 
-async def self_rescue_call(gateway, q: str, criteria: str, answer: str) -> dict:
-    """单路打分调用（RESCUE_TMPL）。独立成函数便于并发与测试替换。"""
+async def self_rescue_call(gateway, q: str, criteria: str, answer: str,
+                           call_kwargs: dict | None = None) -> dict:
+    """单路打分调用（RESCUE_TMPL）。独立成函数便于并发与测试替换。
+
+    默认走独立模型参数（call_kwargs），未传时回退网关 deepseek（测试便利路径）。
+    """
+    kw = call_kwargs or {}
     res = await gateway.chat(
-        user_id="eval_loop", provider="deepseek", model=_SETTINGS.deepseek_model,
-        messages=[ChatMessage("user", RESCUE_TMPL.format(q=q, criteria=criteria,
-                                                         answer=answer))],
-        max_tokens=160)
+        user_id="eval_loop", messages=[ChatMessage("user", RESCUE_TMPL.format(
+            q=q, criteria=criteria, answer=answer))],
+        max_tokens=160,
+        provider=kw.get("provider"), model=kw.get("model"),
+        base_url=kw.get("base_url"), api_key=kw.get("api_key"))
     return _parse_rescue_output(res.text, answer)
 
 
@@ -434,6 +466,8 @@ async def main() -> None:
                if isinstance(row[mode].get("rescue"), dict)]
     summary["supervision"] = {
         "rescue_cases": len(rescues),
+        "rescue_independent": sum(1 for x in rescues if x.get("source") == "independent"),
+        "rescue_self_source": sum(1 for x in rescues if x.get("source") == "self"),
         "rescue_attempts": sum(x.get("attempts", 0) for x in rescues),
         "rescued_adopted": sum(1 for x in rescues if x.get("adopted")),
         "rescued_discarded": sum(x.get("discarded", 0) for x in rescues),
@@ -449,9 +483,12 @@ async def main() -> None:
         print(f"⚠ {unparsed} 条判定解析失败（UNPARSED），请人工复核 result.json 中对应条目的 judge_raw 字段")
     sv = summary["supervision"]
     if sv["rescue_cases"]:
-        print(f"监督：抢救 {sv['rescue_cases']} 例（调用 {sv['rescue_attempts']} 次，"
+        print(f"监督：抢救 {sv['rescue_cases']} 例（独立模型 {sv['rescue_independent']}/"
+              f"同源 {sv['rescue_self_source']}，调用 {sv['rescue_attempts']} 次，"
               f"采纳 {sv['rescued_adopted']}，丢弃 {sv['rescued_discarded']}，最高分 {sv['max_score_seen']}）"
               f"——丢弃内容未留存")
+    elif sv["rescue_self_source"]:
+        print("⚠ 无抢救案例；若触发将走独立模型（RESCUE_* 未配置时降级同源并标注 self）")
     print(f"证据已写入 {dest / 'result.json'}")
 
 
