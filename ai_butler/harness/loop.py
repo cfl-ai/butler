@@ -124,6 +124,9 @@ class AgenticLoop:
     max_iterations: int = MAX_ITERATIONS
     no_progress_limit: int = NO_PROGRESS_LIMIT
     timeout: int = DEFAULT_TIMEOUT
+    #: 复盘器（harness.postmortem.Postmortem），可缺省。失败节点走
+    #: 「复盘 → 规范化报告 → 判断 → 单节点重试（仅瞬时类）→ 台账沉淀成错误约束 Skill」。
+    postmortem: Any = None
 
     async def run(self, *, goal: str, items: Sequence[ContextItem],
                   redactor: Redactor, summarizer: Callable[[str], str] | None = None,
@@ -235,6 +238,18 @@ class AgenticLoop:
                         f"补丁未能应用（未改动任何文件）：{outcome.reason[:240]}",
                         "fail", {"patch_applied": False,
                                  "patch_error": outcome.reason}))
+                    if self.postmortem is not None:
+                        _report, _judgment = self.postmortem.handle(
+                            records=tuple(result.records),
+                            patch_results=tuple(result.patch_results),
+                            iteration=iteration)
+                        if _report is not None:
+                            emit(StageRecord(
+                                iteration, STAGE_CORRECT,
+                                f"复盘：{_report.error_type} @ {_report.stage}，"
+                                f"判断：{'可单节点重试' if _judgment.retryable else '不重试，已沉淀'}"
+                                f"（{_judgment.reason}）",
+                                "review", {"postmortem": _report.as_dict()}))
 
             if not apply_failed:
                 for command in proposal.commands:
@@ -252,6 +267,34 @@ class AgenticLoop:
             verified = bool(executed) and all(r.ok for r in executed)
 
             if applied:
+                # 复盘：验证失败先走复盘链路，瞬时类失败允许**单节点重试**
+                # （只重跑失败命令，不重跑整轮；通过则视同验证通过）。
+                if not verified and self.postmortem is not None:
+                    _report, _judgment = self.postmortem.handle(
+                        records=tuple(result.records),
+                        sandbox_results=tuple(executed),
+                        iteration=iteration)
+                    if _report is not None:
+                        emit(StageRecord(
+                            iteration, STAGE_CORRECT,
+                            f"复盘：{_report.error_type} @ {_report.stage}，"
+                            f"判断：{'可单节点重试' if _judgment.retryable else '不重试，已沉淀'}"
+                            f"（{_judgment.reason}）",
+                            "review", {"postmortem": _report.as_dict()}))
+                        if _judgment.retryable:
+                            retried = self.postmortem.retry_failed_commands(
+                                self.sandbox, tuple(executed), self.timeout)
+                            # 重试结果**替换**旧失败结果（通过的命令原样保留），
+                            # 否则旧失败会永远拖住 verified。
+                            executed = [r for r in executed if r.ok] + list(retried)
+                            verified = bool(executed) and all(r.ok for r in executed)
+                            emit(StageRecord(
+                                iteration, STAGE_CORRECT,
+                                f"单节点重试 {len(retried)} 条失败命令 → "
+                                f"{'全绿' if verified else '仍未通过'}",
+                                "ok" if verified else "fail",
+                                {"retried": len(retried), "verified": verified}))
+
                 if verified:
                     # 验证通过才保留。commit 之后此轮改动才不再可回滚，
                     # 置后到这一步是刻意的：先 commit 再验证等于没有回滚能力。
